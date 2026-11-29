@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
-import { buildMapModel, navigationLinks } from './mapModel';
+import { buildMapModel, multiStopGoogleLink, navigationLinks } from './mapModel';
 
 const stop = (n: number, completed = false): StopDraft => ({
   stopNumber: n, stopType: 'delivery', shelfId: null, packageCount: 1, customerName: null,
@@ -74,5 +74,32 @@ describe('computeOptimizedOrder', () => {
     const r = computeOptimizedOrder(buildMapModel(drafts, located, 3), null)!;
     expect(r.order[0]).toBe(3);
     expect(r.startedFrom).toBe('stop');
+  });
+
+  it('does the chosen SID groups first, in the chosen order', async () => {
+    const { computeOptimizedOrder } = await import('./useOptimize');
+    const sids: Record<number, string> = { 1: '2101', 2: 'FL3', 3: '1203', 4: '2140' };
+    const withSid = drafts.map((d) => ({ ...d, shelfId: sids[d.stopNumber] }));
+    const from = { latitude: 40.0, longitude: -90 };
+    const r = computeOptimizedOrder(buildMapModel(withSid, located, null), from, false, undefined, 'off', undefined, ['FL', '2'])!;
+    expect(r.order).toEqual([2, 1, 4, 3]);
+    expect(r.groupOrder).toEqual(['FL', '2']);
+  });
+});
+
+describe('multiStopGoogleLink', () => {
+  it('puts the last point as destination and the rest as waypoints, in order', () => {
+    const url = multiStopGoogleLink([{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }, { lat: 5, lng: 6 }])!;
+    expect(url).toContain('destination=5.000000,6.000000');
+    expect(decodeURIComponent(url)).toContain('waypoints=1.000000,2.000000|3.000000,4.000000');
+  });
+
+  it('keeps only the first 10 stops and handles one or none', () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ lat: i, lng: i }));
+    const url = decodeURIComponent(multiStopGoogleLink(many)!);
+    expect(url).toContain('destination=9.000000,9.000000');
+    expect(url.split('|')).toHaveLength(9);
+    expect(multiStopGoogleLink([{ lat: 1, lng: 1 }])).not.toContain('waypoints');
+    expect(multiStopGoogleLink([])).toBeNull();
   });
 });

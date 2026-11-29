@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { optimizeWithPriority } from './priority';
+import { optimizeInGroups, optimizeWithPriority, shelfGroup, sortShelfGroups } from './priority';
 import type { RoutePoint } from './optimize';
 
 const flat = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) =>
@@ -21,5 +21,37 @@ describe('optimizeWithPriority', () => {
   it('is a plain optimization when nothing (or everything) is priority', () => {
     expect(optimizeWithPriority(points, new Set(), { start, distance: flat }).order).toEqual([1, 2, 3, 8, 9]);
     expect(optimizeWithPriority(points, new Set([1, 2, 3, 8, 9]), { start, distance: flat }).order).toEqual([1, 2, 3, 8, 9]);
+  });
+});
+
+describe('shelfGroup', () => {
+  it('groups by first character, FL anywhere wins', () => {
+    expect(shelfGroup('1203')).toBe('1');
+    expect(shelfGroup(' 2b4 ')).toBe('2');
+    expect(shelfGroup('FL12')).toBe('FL');
+    expect(shelfGroup('1FL')).toBe('FL');
+    expect(shelfGroup(null)).toBeNull();
+    expect(shelfGroup('')).toBeNull();
+  });
+
+  it('sorts numbers, then letters, then FL', () => {
+    expect(sortShelfGroups(['FL', '2', 'A', '1', '2'])).toEqual(['1', '2', 'A', 'FL']);
+  });
+});
+
+describe('optimizeInGroups', () => {
+  const start = { latitude: 0, longitude: 0 };
+
+  it('finishes each group before the next, chaining from its last stop', () => {
+    // Group A far away (8, 9), group B close (1, 2): A first because the driver chose it.
+    const r = optimizeInGroups([[pt(8, 8), pt(9, 9)], [pt(1, 1), pt(2, 2)]], new Set(), { start, distance: flat });
+    expect(r.order).toEqual([8, 9, 2, 1]);
+    expect(r.distance).toBeCloseTo(9 + 8);
+  });
+
+  it('puts priority stops first inside each group and skips empty groups', () => {
+    const r = optimizeInGroups([[], [pt(1, 1), pt(5, 5)], [pt(6, 6)]], new Set([5]), { start, distance: flat });
+    expect(r.order).toEqual([5, 1, 6]);
+    expect(r.priorityCount).toBe(1);
   });
 });

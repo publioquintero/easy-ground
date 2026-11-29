@@ -46,7 +46,7 @@ export interface TimeWindow {
   to: string;
 }
 
-export type StopSource = 'manifest' | 'manual' | 'label' | 'recording';
+export type StopSource = 'manifest' | 'manual' | 'label' | 'recording' | 'leftover';
 
 export interface Stop extends StopDraft {
   stopId: string;

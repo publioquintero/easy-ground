@@ -158,3 +158,45 @@ a.button { text-decoration: none; }
 /* Stop list in the optimized order: driving position, GroundCloud # underneath. */
 .list-order { min-height: 36px; margin: 10px 0 0; }
 .stop .num .gc-num { display: block; font-size: 0.7rem; font-weight: 500; color: var(--muted); line-height: 1.1; }
+
+/* Sections: a bottom tab bar within thumb reach. */
+.app.with-tabs { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1100; display: flex; justify-content: center; gap: 4px;
+  padding: 6px max(12px, env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line); }
+.tabbar button { position: relative; flex: 1; max-width: 220px; min-height: 52px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 2px; font: inherit; font-size: 0.8rem; font-weight: 600; color: var(--muted); background: none;
+  border: 0; border-radius: 10px; cursor: pointer; }
+.tabbar button.on { color: var(--text); background: var(--surface); }
+.tabbar button.on .tab-icon { color: var(--blue); }
+.tab-icon { font-size: 1.15rem; line-height: 1; }
+.tab-count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.tab-badge { position: absolute; top: 4px; left: calc(50% + 10px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--amber); color: #111; font-size: 0.7rem; font-weight: 800; line-height: 18px; text-align: center; }
+
+/* Stop list search and filter */
+.list-filters { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 8px; position: sticky; top: 0; z-index: 2;
+  background: var(--surface); padding: 6px 0; }
+.search { font: inherit; font-size: 16px; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); width: 100%; box-sizing: border-box; }
+.search:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
+.list-filters .segmented { min-height: 38px; }
+.list-filters .segmented button { font-variant-numeric: tabular-nums; }
+.empty-note { margin: 8px 0; }
+.show-on-map { padding: 8px 12px 0; }
+
+/* SID groups to do first */
+.group-picker { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.group-picker > .muted { margin: 0 2px 0 0; }
+.chip { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border-radius: 18px; font: inherit;
+  font-size: 0.85rem; font-weight: 650; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); cursor: pointer; }
+.chip.on { background: rgba(76, 141, 255, 0.18); border-color: var(--blue); color: var(--blue); }
+.chip:disabled { opacity: 0.5; cursor: wait; }
+.chip-rank { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--blue);
+  color: #fff; font-size: 0.7rem; font-weight: 800; }
+.chip-count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.full-btn { width: 100%; margin-top: 10px; box-sizing: border-box; }
+
+.field textarea { font: inherit; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); resize: vertical; }
+.field textarea:focus { outline: 2px solid var(--blue); outline-offset: -1px; }

@@ -95,3 +95,18 @@ export function navigationLinks(lat: number, lng: number) {
     google: `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`,
   };
 }
+
+/** Google Maps takes a destination plus up to 9 waypoints in one link (on the phone app). */
+export const GOOGLE_MAPS_MAX_STOPS = 10;
+
+/**
+ * One Google Maps directions link that drives through `points` in this order, from wherever
+ * the phone is. Only the first `GOOGLE_MAPS_MAX_STOPS` fit; null with no points.
+ */
+export function multiStopGoogleLink(points: { lat: number; lng: number }[]): string | null {
+  const stops = points.slice(0, GOOGLE_MAPS_MAX_STOPS).map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`);
+  if (stops.length === 0) return null;
+  const destination = stops.pop()!;
+  const waypoints = stops.length > 0 ? `&waypoints=${encodeURIComponent(stops.join('|'))}` : '';
+  return `https://www.google.com/maps/dir/?api=1&destination=${destination}${waypoints}&travelmode=driving`;
+}

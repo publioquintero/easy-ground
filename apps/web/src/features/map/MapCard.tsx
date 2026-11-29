@@ -1,11 +1,11 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
-import { currentStopSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
-import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, sideOfArrival, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
+import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
+import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize';
@@ -38,7 +38,7 @@ const RouteMap = lazy(() => import('./RouteMap'));
 
 export function MapCard() {
   const dispatch = useAppDispatch();
-  const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, settings } = useAppSelector((s) => s.route);
+  const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, groupOrder, optimizeRequest, settings } = useAppSelector((s) => s.route);
   const order = orderMode === 'optimized' ? optimized?.order : null;
   const location = useDriverLocation();
   const me = location.status === 'on' ? location.position : null;
@@ -64,6 +64,15 @@ export function MapCard() {
   const road = useRoadPathQuery(roadPoints.length >= 2 ? { points: roadPoints } : skipToken);
   // currentData: only the result for these exact points (data would show the previous route while loading).
   const roadPath = road.currentData?.path ?? null;
+
+  // Another card (leftover packages) asks for a fresh optimization once its stops are on the map.
+  const optimizeRef = useRef<() => void>(() => {});
+  const lastRequest = useRef(optimizeRequest);
+  useEffect(() => {
+    if (optimizeRequest === lastRequest.current) return;
+    lastRequest.current = optimizeRequest;
+    optimizeRef.current();
+  }, [optimizeRequest]);
 
   if (model.markers.length === 0) return null;
 
@@ -101,7 +110,7 @@ export function MapCard() {
   const timing = { rules, now: nowDate, stopMinutes: settings.stopMinutes ?? 2, speedMps };
   // Road distances between nearby stops come from the server (cached there and here);
   // without them (no key, offline) the optimizer falls back to straight lines.
-  const optimize = async (withPriority = priorityFirst, rightSide: RightSideMode = settings.rightSide) => {
+  const optimize = async (withPriority = priorityFirst, rightSide: RightSideMode = settings.rightSide, groups: string[] = groupOrder) => {
     const from = me ? { latitude: me.lat, longitude: me.lng } : null;
     const points = optimizationPoints(model, from);
     if (!points) return;
@@ -112,13 +121,22 @@ export function MapCard() {
     } catch {
       distance = undefined;
     }
-    const result = computeOptimizedOrder(model, from, withPriority, distance, rightSide, { ...timing, now: new Date() });
+    const result = computeOptimizedOrder(model, from, withPriority, distance, rightSide, { ...timing, now: new Date() }, groups);
     if (result) dispatch(routeOptimized(result));
   };
+  optimizeRef.current = () => void optimize();
   const optimizing = matrix.isFetching;
   const togglePriority = (on: boolean) => {
     dispatch(priorityFirstSet(on));
     if (optimized) optimize(on); // apply right away to the current optimized order
+  };
+  // SID groups with stops left ("1", "2", "FL"…): the driver can pick which to do first.
+  const groupsOnMap = sortShelfGroups(pendingOnMap.map((m) => shelfGroup(m.stop.shelfId)).filter((g): g is string => g !== null));
+  const groupCount = (g: string) => pendingOnMap.filter((m) => shelfGroup(m.stop.shelfId) === g).length;
+  const toggleGroup = (g: string) => {
+    const next = groupOrder.includes(g) ? groupOrder.filter((x) => x !== g) : [...groupOrder, g];
+    dispatch(groupOrderSet(next));
+    optimize(priorityFirst, settings.rightSide, next); // always applies: it's an explicit choice
   };
   const setRightSide = (mode: RightSideMode) => {
     dispatch(settingsChanged({ rightSide: mode }));
@@ -145,6 +163,10 @@ export function MapCard() {
       ? sideOfArrival({ latitude: prev.lat, longitude: prev.lng }, { latitude: entry.lat, longitude: entry.lng }, { latitude: current.lat, longitude: current.lng })
       : null;
   const links = entry ? navigationLinks(entry.lat, entry.lng) : null;
+  // The next stops (current first) in one Google Maps route, in this app's order.
+  const ahead = index >= 0 ? pendingOnMap.slice(index) : [];
+  const routeLink = ahead.length > 1 ? multiStopGoogleLink(ahead.map(drivePoint)) : null;
+  const routeLinkCount = Math.min(ahead.length, GOOGLE_MAPS_MAX_STOPS);
   const measure = optimized?.metric === 'road' ? 'by road' : 'straight-line';
 
   return (
@@ -193,10 +215,40 @@ export function MapCard() {
               Businesses first ({priorityOnMap}) — they close at {formatHhmm(rules.businessCloseAt)}
             </label>
           )}
+          {groupsOnMap.length > 1 && (
+            <div className="group-picker" role="group" aria-label="SID groups to do first">
+              <span className="muted small">Start with SID:</span>
+              {groupsOnMap.map((g) => {
+                const rank = groupOrder.indexOf(g);
+                return (
+                  <button
+                    key={g}
+                    className={`chip${rank >= 0 ? ' on' : ''}`}
+                    aria-pressed={rank >= 0}
+                    disabled={optimizing}
+                    onClick={() => toggleGroup(g)}
+                  >
+                    {rank >= 0 && <span className="chip-rank">{rank + 1}</span>}
+                    {g === 'FL' ? 'FL' : `${g}…`} <span className="chip-count">{groupCount(g)}</span>
+                  </button>
+                );
+              })}
+              {groupOrder.length > 0 && (
+                <button className="link small" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {optimized && (
         <p className="muted small order-note">
+          {(optimized.groupOrder?.length ?? 0) > 0 && (
+            <>
+              SID <strong className="text">{optimized.groupOrder!.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(' → ')}</strong> first, then the rest.{' '}
+            </>
+          )}
           {(optimized.priorityCount ?? 0) > 0 ? (
             <>
               <strong className="text">{optimized.priorityCount} business{optimized.priorityCount === 1 ? '' : 'es'} first</strong>, then homes
@@ -346,6 +398,12 @@ export function MapCard() {
               Delivered
             </button>
           </div>
+          {routeLink && (
+            <a className="button ghost full-btn" href={routeLink} target="_blank" rel="noreferrer">
+              Next {routeLinkCount} stops in Google Maps
+              {ahead.length > routeLinkCount && <span className="muted"> · of {ahead.length}</span>}
+            </a>
+          )}
           <div className="row stepper">
             <button className="button ghost" disabled={index <= 0} onClick={() => go(-1)}>‹ Prev</button>
             <span className="muted small">{index + 1} of {pendingOnMap.length}</span>

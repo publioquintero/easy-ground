@@ -2,7 +2,8 @@ import {
   distanceMeters,
   insertTimedStops,
   isPriorityStop,
-  optimizeWithPriority,
+  optimizeInGroups,
+  shelfGroup,
   timeLimits,
   type TimeRules,
   pathDistance,
@@ -81,8 +82,9 @@ export interface Timing {
 
 /**
  * Optimize the stops still to do. From the driver's GPS position when known (all pending
- * stops are reordered); otherwise from the current stop. With `priorityFirst`, businesses
- * and pickups come first (each group optimized on its own). The baseline is GroundCloud's
+ * stops are reordered); otherwise from the current stop. With `groupOrder`, the chosen SID
+ * groups are done first, one after another. With `priorityFirst`, businesses come first
+ * inside each group (each part optimized on its own). The baseline is GroundCloud's
  * "#" order over the same stops from the same start, measured the same way.
  *
  * `distance` is the road distance from the server when available; without it the
@@ -98,6 +100,8 @@ export function computeOptimizedOrder(
   distance?: Distance,
   rightSide: RightSideMode = 'off',
   timing?: Timing,
+  /** SID groups to finish first, in order ("1", "2", "FL"); the other stops follow. */
+  groupOrder: string[] = [],
 ): OptimizedOrder | null {
   const current = model.current;
   if (!current) return null;
@@ -110,9 +114,15 @@ export function computeOptimizedOrder(
 
   const houses = rightSide === 'off' ? null : sideHouses(stops);
   const side = houses && houses.size > 0 ? { mode: rightSide, house: houses } : undefined;
+  // Only groups that have stops left count as chosen.
+  const chosen = groupOrder.filter((g) => rest.some((m) => shelfGroup(m.stop.shelfId) === g));
+  const groups = [
+    ...chosen.map((g) => rest.filter((m) => shelfGroup(m.stop.shelfId) === g)),
+    rest.filter((m) => !chosen.includes(shelfGroup(m.stop.shelfId) ?? '')),
+  ];
   const result =
     rest.length > 0
-      ? optimizeWithPriority(rest.map(toPoint), priority, { start, distance, side })
+      ? optimizeInGroups(groups.map((g) => g.map(toPoint)), priority, { start, distance, side })
       : { order: [] as number[], distance: 0, priorityCount: 0, leftArrivals: undefined, sideExtra: undefined };
   const marker = new Map(stops.map((m) => [m.stopNumber, m]));
   let order = result.order;
@@ -135,6 +145,7 @@ export function computeOptimizedOrder(
     baselineM: pathDistance(byNumber.map(toPoint), start, distance),
     startedFrom: startAtCurrent ? 'stop' : 'location',
     priorityCount: result.priorityCount,
+    groupOrder: chosen,
     timedCount: timed.length,
     metric: distance ? 'road' : 'straight',
     ...(side && {

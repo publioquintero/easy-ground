@@ -25,6 +25,10 @@ export interface RouteState {
   optimized: OptimizedOrder | null;
   /** Business deliveries first when optimizing (they close). Pickups always follow their windows. */
   priorityFirst: boolean;
+  /** SID groups ("1", "2", "FL") to do first, in this order, when optimizing; the rest follow. */
+  groupOrder: string[];
+  /** Bumped to ask the map to re-optimize (e.g. after adding leftover packages). */
+  optimizeRequest: number;
   /** Driver preferences; kept when the route is cleared. */
   settings: DriverSettings;
 }
@@ -56,6 +60,8 @@ export const defaultSettings: DriverSettings = {
 export interface OptimizedOrder {
   /** Stop numbers in driving order, starting at the stop that was current when optimizing. */
   order: number[];
+  /** SID groups that were put first, in order. */
+  groupOrder?: string[];
   /** Path length in meters (see `metric`): ours vs GroundCloud's order over the same stops. */
   distanceM: number;
   baselineM: number;
@@ -85,6 +91,8 @@ export const initialRouteState: RouteState = {
   orderMode: 'groundcloud',
   optimized: null,
   priorityFirst: true,
+  groupOrder: [],
+  optimizeRequest: 0,
   settings: defaultSettings,
 };
 
@@ -183,7 +191,8 @@ const routeSlice = createSlice({
       // So is a right-side order that puts fewer houses on the left than GroundCloud's.
       const { priorityCount, timedCount, distanceM, baselineM, leftArrivals, baselineLeftArrivals } = action.payload;
       // Pickup windows are a time goal too: GroundCloud's order doesn't know them.
-      const prioritized = (priorityCount ?? 0) > 0 || (timedCount ?? 0) > 0;
+      // So is the driver's choice of SID groups to do first.
+      const prioritized = (priorityCount ?? 0) > 0 || (timedCount ?? 0) > 0 || (action.payload.groupOrder?.length ?? 0) > 0;
       const fewerLeft = leftArrivals !== undefined && baselineLeftArrivals !== undefined && leftArrivals < baselineLeftArrivals;
       state.orderMode = prioritized || fewerLeft || distanceM < baselineM ? 'optimized' : 'groundcloud';
       // Starting from the driver's position, the first stop of the new order is where to go now.
@@ -198,6 +207,14 @@ const routeSlice = createSlice({
 
     priorityFirstSet(state, action: PayloadAction<boolean>) {
       state.priorityFirst = action.payload;
+    },
+
+    groupOrderSet(state, action: PayloadAction<string[]>) {
+      state.groupOrder = action.payload;
+    },
+
+    optimizeRequested(state) {
+      state.optimizeRequest += 1;
     },
 
     settingsChanged(state, action: PayloadAction<Partial<DriverSettings>>) {
@@ -258,6 +275,8 @@ export const {
   routeOptimized,
   orderModeSet,
   priorityFirstSet,
+  groupOrderSet,
+  optimizeRequested,
   settingsChanged,
 } = routeSlice.actions;
 export default routeSlice.reducer;

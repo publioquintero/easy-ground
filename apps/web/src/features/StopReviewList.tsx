@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { StopDraft } from '@easy-ground/core';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
+  currentStopSet,
   issueDismissed,
   nextFreeStopNumber,
   orderModeSet,
@@ -23,10 +24,26 @@ const ISSUE_LABEL: Record<string, string> = {
 
 const NEW = 'new' as const;
 
-export function StopReviewList() {
+type Show = 'pending' | 'review' | 'done' | 'all';
+
+/** Upper-case words of the query; a stop matches when its text has every one of them. */
+const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z0-9#]+/g, ' ').trim();
+
+export function stopMatches(d: StopDraft, query: string): boolean {
+  const words = normalize(query).split(' ').filter(Boolean);
+  if (words.length === 0) return true;
+  const hay = normalize([`#${d.stopNumber}`, d.addressRaw, d.addressLine2, d.customerName, d.shelfId && `SID ${d.shelfId}`].filter(Boolean).join(' '));
+  const tokens = hay.split(' ');
+  // A word matches the start of any token ("12" finds SID 1203 and house 1245; "#12" only stop 12).
+  return words.every((w) => (w.startsWith('#') ? tokens.includes(w) : tokens.some((t) => t.startsWith(w))));
+}
+
+export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {}) {
   const dispatch = useAppDispatch();
   const { drafts, issues, sourceName, geo, optimized, orderMode, settings } = useAppSelector((s) => s.route);
   const [editing, setEditing] = useState<number | typeof NEW | null>(null);
+  const [query, setQuery] = useState('');
+  const [show, setShow] = useState<Show>('pending');
 
   const issuesByStop = useMemo(() => {
     const map = new Map<number, string[]>();
@@ -57,12 +74,19 @@ export function StopReviewList() {
   // Stops outside the optimized order (completed, added later) follow, by "#".
   const byOptimized = orderMode === 'optimized' && !!optimized;
   const position = new Map(byOptimized ? optimized.order.map((n, i) => [n, i + 1]) : []);
-  const listed = byOptimized
+  const ordered = byOptimized
     ? [...drafts].sort(
         (a, b) =>
           (position.get(a.stopNumber) ?? Infinity) - (position.get(b.stopNumber) ?? Infinity) || a.stopNumber - b.stopNumber,
       )
     : drafts;
+  const inView = (d: StopDraft) =>
+    show === 'all' ||
+    (show === 'pending' && !d.completed) ||
+    (show === 'done' && d.completed) ||
+    (show === 'review' && issuesByStop.has(d.stopNumber));
+  // The stop being edited stays visible even if the edit moves it out of the filter.
+  const listed = ordered.filter((d) => d.stopNumber === editing || (inView(d) && stopMatches(d, query)));
 
   const blankStop: StopDraft = {
     stopNumber: nextFreeStopNumber(drafts),
@@ -79,8 +103,11 @@ export function StopReviewList() {
     <section className="card">
       <div className="card-head">
         <div>
-          <h2>Review</h2>
-          <p className="muted small">{sourceName}</p>
+          <h2>Stops</h2>
+          <p className="muted small">
+            {pending.length} pending · {packages} package{packages === 1 ? '' : 's'}
+            {sourceName && <> · {sourceName}</>}
+          </p>
         </div>
         {flaggedStops.length > 0 && editing === null && (
           <button className="button amber-btn" onClick={() => setEditing(flaggedStops[0].stopNumber)}>
@@ -96,12 +123,6 @@ export function StopReviewList() {
         </div>
       )}
 
-      <div className="stats">
-        <div><strong>{pending.length}</strong><span>pending</span></div>
-        <div><strong>{packages}</strong><span>packages</span></div>
-        <div><strong>{drafts.length - pending.length}</strong><span>completed</span></div>
-        <div className={flaggedStops.length ? 'amber' : ''}><strong>{flaggedStops.length}</strong><span>to review</span></div>
-      </div>
 
       {generalIssues.map((issue, idx) => (
         <div key={idx} className="general-issue">
@@ -117,6 +138,34 @@ export function StopReviewList() {
         </div>
       ))}
 
+      <div className="list-filters">
+        <input
+          type="search"
+          className="search"
+          placeholder="Search address, SID, name or #"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search stops"
+        />
+        <div className="segmented" role="group" aria-label="Show">
+          {(
+            [
+              ['pending', `Pending ${pending.length}`],
+              ['review', `Review ${flaggedStops.length}`],
+              ['done', `Done ${drafts.length - pending.length}`],
+              ['all', 'All'],
+            ] as const
+          ).map(([value, label]) => (
+            <button key={value} className={show === value ? 'on' : ''} onClick={() => setShow(value)}>{label}</button>
+          ))}
+        </div>
+      </div>
+      {listed.length === 0 && (
+        <p className="muted small empty-note">
+          No stops {query ? <>match “{query}”</> : 'here'}.{' '}
+          {(query || show !== 'all') && <button className="link" onClick={() => { setQuery(''); setShow('all'); }}>Show all</button>}
+        </p>
+      )}
       <ol className="stops">
         {listed.map((d) => {
           const seq = position.get(d.stopNumber);
@@ -150,6 +199,7 @@ export function StopReviewList() {
                       <span className="tag pickup">Pickup {formatWindow(d.pickupWindow ?? settings.pickupWindow)}</span>
                     )}
                     {d.source === 'label' && <span className="tag pickup">From label</span>}
+                    {d.source === 'leftover' && <span className="tag pickup">Leftover</span>}
                     {d.completed && <span className="tag">Completed</span>}
                     {flags?.map((f) => <span key={f} className="tag amber">{f}</span>)}
                   </div>
@@ -159,6 +209,13 @@ export function StopReviewList() {
                   <span>SID {d.shelfId ?? '—'}</span>
                 </div>
               </button>
+              {isEditing && onShowOnMap && !d.completed && geo[d.stopNumber]?.lat != null && (
+                <div className="row tight show-on-map">
+                  <button className="button small-btn" onClick={() => { dispatch(currentStopSet(d.stopNumber)); onShowOnMap(); }}>
+                    ◎ Go to this stop on the map
+                  </button>
+                </div>
+              )}
               {isEditing && (
                 <StopEditor
                   key={d.stopNumber}
