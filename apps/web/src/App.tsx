@@ -6,6 +6,7 @@ import { LocateCard } from './features/LocateCard';
 import { MapCard } from './features/map/MapCard';
 import { StopReviewList } from './features/StopReviewList';
 import { useAppSelector } from './store';
+import { useResolvedTheme } from './features/theme';
 import { useHealthQuery } from './store/api';
 
 type Tab = 'route' | 'stops' | 'setup';
@@ -24,6 +25,10 @@ export default function App() {
   const { data, isError } = useHealthQuery();
   const servicesUp = data && Object.values(data.services).every((s) => s === 'up');
   const { drafts, issues, geo } = useAppSelector((s) => s.route);
+  const resolvedTheme = useResolvedTheme();
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+  }, [resolvedTheme]);
   const hasRoute = drafts.length > 0;
   const [tab, setTab] = useState<Tab>(() => savedTab() ?? 'route');
   // Without a route there is only setup to do.
@@ -41,6 +46,11 @@ export default function App() {
   }, [shown]);
 
   const pending = drafts.filter((d) => !d.completed).length;
+  // Some stop is on the map: the route tab is the full-screen map.
+  const onMap = drafts.some((d) => {
+    const g = geo[d.stopNumber];
+    return g && g.lat !== null && (g.status === 'ok' || g.status === 'review');
+  });
   const flagged = new Set([
     ...issues.flatMap((i) => (i.stopNumber !== undefined && i.kind !== 'duplicate_stop' ? [i.stopNumber] : [])),
     ...Object.entries(geo).flatMap(([n, g]) => (g.status === 'review' || g.status === 'not_found' ? [Number(n)] : [])),
@@ -48,7 +58,7 @@ export default function App() {
   const unlocated = drafts.filter((d) => !d.completed && d.addressRaw && !geo[d.stopNumber]).length;
 
   return (
-    <main className={`app${hasRoute ? ' with-tabs' : ''}`}>
+    <main className={`app${hasRoute ? ' with-tabs' : ''}${hasRoute && shown === 'route' && onMap ? ' map-mode' : ''}`}>
       <header className="top">
         <h1>Easy Ground</h1>
         <span
@@ -57,21 +67,21 @@ export default function App() {
         />
       </header>
 
-      {shown === 'route' && (
-        <>
-          {/* Nothing on the map yet: locating the stops is the next step. */}
-          {Object.keys(geo).length === 0 && <LocateCard />}
+      {shown === 'route' &&
+        (onMap ? (
           <MapCard />
-          <LeftoversCard />
-          <LabelScanCard />
-        </>
-      )}
+        ) : (
+          // Nothing on the map yet: locating the stops is the next step.
+          <LocateCard />
+        ))}
       {shown === 'stops' && <StopReviewList onShowOnMap={() => setTab('route')} />}
       {shown === 'setup' && (
         <>
           <ImportPanel />
-          {!hasRoute && <LeftoversCard onAdded={() => setTab('route')} />}
           <LocateCard />
+          {/* Adding stops (typed, leftovers, unlisted boxes): then back to the map with them. */}
+          <LeftoversCard onAdded={() => setTab('route')} />
+          <LabelScanCard onShowStop={() => setTab('route')} onRouteStarted={() => setTab('setup')} />
         </>
       )}
 

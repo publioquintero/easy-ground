@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import type { StopDraft } from '@easy-ground/core';
+import { useEffect, useMemo, useState } from 'react';
+import { shelfGroup, sortShelfGroups, type StopDraft } from '@easy-ground/core';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
   currentStopSet,
@@ -40,10 +40,18 @@ export function stopMatches(d: StopDraft, query: string): boolean {
 
 export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {}) {
   const dispatch = useAppDispatch();
-  const { drafts, issues, sourceName, geo, optimized, orderMode, settings } = useAppSelector((s) => s.route);
+  const { drafts, issues, sourceName, geo, optimized, orderMode, settings, currentStopNumber } = useAppSelector((s) => s.route);
   const [editing, setEditing] = useState<number | typeof NEW | null>(null);
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('pending');
+  const [sid, setSid] = useState('');
+  // Scroll to a stop once it's rendered (after clearing filters that hid it).
+  const [scrollTo, setScrollTo] = useState<number | null>(null);
+  useEffect(() => {
+    if (scrollTo === null) return;
+    document.getElementById(`stop-${scrollTo}`)?.scrollIntoView({ block: 'center' });
+    setScrollTo(null);
+  }, [scrollTo]);
 
   const issuesByStop = useMemo(() => {
     const map = new Map<number, string[]>();
@@ -86,7 +94,17 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
     (show === 'done' && d.completed) ||
     (show === 'review' && issuesByStop.has(d.stopNumber));
   // The stop being edited stays visible even if the edit moves it out of the filter.
-  const listed = ordered.filter((d) => d.stopNumber === editing || (inView(d) && stopMatches(d, query)));
+  const groups = sortShelfGroups(drafts.map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null));
+  const inSid = (d: StopDraft) => !sid || shelfGroup(d.shelfId) === sid;
+  const listed = ordered.filter((d) => d.stopNumber === editing || (inView(d) && inSid(d) && stopMatches(d, query)));
+  const current = drafts.find((d) => d.stopNumber === currentStopNumber && !d.completed);
+  const jumpToCurrent = () => {
+    if (!current) return;
+    setQuery('');
+    setSid('');
+    setShow('pending');
+    setScrollTo(current.stopNumber);
+  };
 
   const blankStop: StopDraft = {
     stopNumber: nextFreeStopNumber(drafts),
@@ -147,6 +165,26 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search stops"
         />
+        <div className="filter-row">
+          {groups.length > 1 && (
+            <label className="pill pill-select list-sid">
+              <span className="muted">SID</span>
+              <select value={sid} onChange={(e) => setSid(e.target.value)} aria-label="Only this SID group">
+                <option value="">All</option>
+                {groups.map((g) => (
+                  <option key={g} value={g}>
+                    {g === 'FL' ? 'FL' : `${g}…`} ({drafts.filter((d) => !d.completed && shelfGroup(d.shelfId) === g).length})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {current && (
+            <button className="pill pill-jump" onClick={jumpToCurrent}>
+              ↓ Current #{current.stopNumber}
+            </button>
+          )}
+        </div>
         <div className="segmented" role="group" aria-label="Show">
           {(
             [
@@ -163,7 +201,9 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
       {listed.length === 0 && (
         <p className="muted small empty-note">
           No stops {query ? <>match “{query}”</> : 'here'}.{' '}
-          {(query || show !== 'all') && <button className="link" onClick={() => { setQuery(''); setShow('all'); }}>Show all</button>}
+          {(query || sid || show !== 'all') && (
+            <button className="link" onClick={() => { setQuery(''); setSid(''); setShow('all'); }}>Show all</button>
+          )}
         </p>
       )}
       <ol className="stops">
@@ -172,7 +212,11 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
           const flags = issuesByStop.get(d.stopNumber);
           const isEditing = editing === d.stopNumber;
           return (
-            <li key={d.stopNumber} className={`stop-item${isEditing ? ' editing' : ''}`}>
+            <li
+              key={d.stopNumber}
+              id={`stop-${d.stopNumber}`}
+              className={`stop-item${isEditing ? ' editing' : ''}${d.stopNumber === current?.stopNumber ? ' is-current' : ''}`}
+            >
               <button
                 type="button"
                 className={`stop${d.completed ? ' done' : ''}${flags ? ' flagged' : ''}`}

@@ -14,7 +14,7 @@ type Scan =
  * A box on the truck that isn't on the manifest: photograph its FedEx label, and the app
  * either finds the stop it belongs to or creates a new one ("From label") and puts it on the map.
  */
-export function LabelScanCard() {
+export function LabelScanCard({ onShowStop, onRouteStarted }: { onShowStop?: () => void; onRouteStarted?: () => void } = {}) {
   const dispatch = useAppDispatch();
   const { drafts, area } = useAppSelector((s) => s.route);
   const [geocode] = useGeocodeMutation();
@@ -23,7 +23,8 @@ export function LabelScanCard() {
   const [scan, setScan] = useState<Scan | null>(null);
   const busy = progress !== null;
 
-  if (drafts.length === 0) return null;
+  // No manifest: scanning the boxes' labels builds the route, one stop per address.
+  const newRoute = drafts.length === 0;
 
   async function onPhoto(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -68,6 +69,8 @@ export function LabelScanCard() {
   }
 
   async function addNewStop(draft: StopDraft) {
+    // The first stop of a route made from labels: stay here to keep scanning.
+    if (drafts.length === 0) onRouteStarted?.();
     dispatch(stopAdded(draft));
     setScan({ kind: 'added', stopNumber: draft.stopNumber, message: `Added as stop ${draft.stopNumber}. Locating it on the map…` });
     const zip = draft.zip ?? undefined;
@@ -95,12 +98,17 @@ export function LabelScanCard() {
     dispatch(labelScannedAtStop({ stopNumber, trackingNumber: label.trackingNumber, extraPackage }));
     dispatch(currentStopSet(stopNumber));
     setScan(null);
+    onShowStop?.();
   }
 
   return (
     <section className="card">
-      <h2>Box not on the manifest?</h2>
-      <p className="muted small">Take a photo of the FedEx label. The address is read on this phone from the barcode or the printed text.</p>
+      <h2>{newRoute ? 'Scan labels' : 'Box not on the manifest?'}</h2>
+      <p className="muted small">
+        {newRoute
+          ? 'No manifest? Take a photo of each package label and the route is built from them. The address is read on this phone from the barcode or the printed text.'
+          : 'Take a photo of the FedEx label. The address is read on this phone from the barcode or the printed text.'}
+      </p>
       <div className="row">
         <label className={`button primary${busy ? ' disabled' : ''}`}>
           {progress ?? 'Scan package label'}
@@ -166,7 +174,7 @@ export function LabelScanCard() {
       {scan?.kind === 'added' && (
         <p className="small good" style={{ marginTop: 12 }}>
           {scan.message}{' '}
-          <button className="link" onClick={() => { dispatch(currentStopSet(scan.stopNumber)); setScan(null); }}>Go to it</button>
+          <button className="link" onClick={() => { dispatch(currentStopSet(scan.stopNumber)); setScan(null); onShowStop?.(); }}>Go to it</button>
         </p>
       )}
     </section>

@@ -20,6 +20,16 @@ export function DriverSettingsPanel({
     <details className="driver-settings">
       <summary className="muted small">Driving settings</summary>
       <div className="field">
+        <span>Screen</span>
+        <div className="segmented side-toggle" role="group" aria-label="Screen colors">
+          {(['auto', 'dark', 'light'] as const).map((t) => (
+            <button key={t} className={settings.theme === t ? 'on' : ''} onClick={() => dispatch(settingsChanged({ theme: t }))}>
+              {t === 'auto' ? 'Auto (sun)' : t === 'dark' ? 'Dark' : 'Light'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
         <span>House side when optimizing</span>
         <div className="segmented side-toggle" role="group" aria-label="Right side">
           {(['off', 'prefer', 'strict'] as const).map((mode) => (

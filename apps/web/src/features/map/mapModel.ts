@@ -110,3 +110,21 @@ export function multiStopGoogleLink(points: { lat: number; lng: number }[]): str
   const waypoints = stops.length > 0 ? `&waypoints=${encodeURIComponent(stops.join('|'))}` : '';
   return `https://www.google.com/maps/dir/?api=1&destination=${destination}${waypoints}&travelmode=driving`;
 }
+
+/** Leading house number of a street address ("8952 N CEDAR PASS RD" → "8952"), or null. */
+export function houseNumberOf(address: string): string | null {
+  const m = /^\s*(\d+[A-Z]?)\b/i.exec(address);
+  return m ? m[1] : null;
+}
+
+const streetKey = (address: string) => address.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+
+/**
+ * Other pending stops at the very same street address (apartments, suites, an office park
+ * entry): the driver can deliver them in one go. Only addresses with a house number count.
+ */
+export function sameAddressStops(stop: StopDraft, all: StopDraft[]): StopDraft[] {
+  if (!houseNumberOf(stop.addressRaw)) return [];
+  const key = streetKey(stop.addressRaw);
+  return all.filter((d) => d.stopNumber !== stop.stopNumber && !d.completed && streetKey(d.addressRaw) === key);
+}

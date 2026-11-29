@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
-import { buildMapModel, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, houseNumberOf, multiStopGoogleLink, navigationLinks, sameAddressStops } from './mapModel';
 
 const stop = (n: number, completed = false): StopDraft => ({
   stopNumber: n, stopType: 'delivery', shelfId: null, packageCount: 1, customerName: null,
@@ -101,5 +101,17 @@ describe('multiStopGoogleLink', () => {
     expect(url.split('|')).toHaveLength(9);
     expect(multiStopGoogleLink([{ lat: 1, lng: 1 }])).not.toContain('waypoints');
     expect(multiStopGoogleLink([])).toBeNull();
+  });
+});
+
+describe('sameAddressStops', () => {
+  it('finds other pending stops at the same street address', () => {
+    const a = { ...stop(1), addressRaw: '120 N Main St', addressLine2: 'APT 1' };
+    const b = { ...stop(2), addressRaw: '120 N MAIN ST.', addressLine2: 'APT 7' };
+    const c = { ...stop(3), addressRaw: '122 N Main St' };
+    const d = { ...stop(4, true), addressRaw: '120 N Main St' };
+    expect(sameAddressStops(a, [a, b, c, d]).map((x) => x.stopNumber)).toEqual([2]);
+    expect(sameAddressStops({ ...stop(5), addressRaw: 'PO BOX 9' }, [a, b])).toEqual([]);
+    expect(houseNumberOf(' 8952 N CEDAR')).toBe('8952');
   });
 });

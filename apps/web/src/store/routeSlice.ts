@@ -46,6 +46,8 @@ export interface DriverSettings {
   stopMinutes: number;
   /** When pickups can be made, unless a pickup has its own window. */
   pickupWindow: TimeWindow;
+  /** Screen colors: auto (light while the sun is up), dark, or light (high contrast for sun). */
+  theme: 'auto' | 'dark' | 'light';
 }
 
 export const defaultSettings: DriverSettings = {
@@ -55,6 +57,7 @@ export const defaultSettings: DriverSettings = {
   businessCloseAt: '16:00',
   stopMinutes: 2,
   pickupWindow: { from: '14:00', to: '17:00' },
+  theme: 'auto',
 };
 
 export interface OptimizedOrder {

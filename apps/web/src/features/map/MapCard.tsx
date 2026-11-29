@@ -1,21 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type TouchEvent } from 'react';
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
 import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize';
 import { useDriverLocation, type LocationStatus } from './useDriverLocation';
+import { useResolvedTheme } from '../theme';
 
-/** Leading house number of a street address ("8952 N CEDAR PASS RD" → "8952"), or null. */
-export function houseNumberOf(address: string): string | null {
-  const m = /^\s*(\d+[A-Z]?)\b/i.exec(address);
-  return m ? m[1] : null;
-}
+export { houseNumberOf } from './mapModel';
+
+/** Within this distance of the stop's entry, the driver has arrived. */
+const ARRIVED_M = 40;
 
 /** 4,000 s → "1 h 7 min"; 600 s → "10 min". */
 export function formatDuration(seconds: number): string {
@@ -36,6 +36,11 @@ const SIDE_HINT_MAX_M = 400;
 // Leaflet is only loaded once there is something to show.
 const RouteMap = lazy(() => import('./RouteMap'));
 
+/**
+ * The route screen: the map fills the screen and everything else floats over it. A slim bar
+ * on top (stops left, SID group, my location) and a sheet at the bottom with the current
+ * stop and its buttons; pull the sheet up for the order, route notes and settings.
+ */
 export function MapCard() {
   const dispatch = useAppDispatch();
   const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, groupOrder, optimizeRequest, settings } = useAppSelector((s) => s.route);
@@ -43,6 +48,49 @@ export function MapCard() {
   const location = useDriverLocation();
   const me = location.status === 'on' ? location.position : null;
   const [focusMe, setFocusMe] = useState(0);
+  const isLight = useResolvedTheme() === 'light';
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // "Delivered" by mistake (a bump, a wrong tap) can be taken back for a few seconds.
+  const [undo, setUndo] = useState<{ stopNumbers: number[]; label: string } | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+  // Drag the sheet's handle up/down to open/close it (a tap toggles it too).
+  const drag = useRef<{ y: number; moved: boolean } | null>(null);
+  // Swipe the current stop left/right for the next/previous one.
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  // Online/offline: new addresses can't be located without a connection.
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+  // Buzz once when the driver reaches a stop (phones that support it).
+  const buzzedFor = useRef<number | null>(null);
+  // Overlay sizes, so the map frames the stops in the part left visible.
+  const [inset, setInset] = useState({ top: 0, bottom: 0 });
+  // The overlay elements, kept in state so the observer follows them as they mount/unmount.
+  const [topEl, setTopEl] = useState<HTMLElement | null>(null);
+  const [sheetEl, setSheetEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const remeasure = () => {
+      const next = { top: topEl ? topEl.getBoundingClientRect().bottom : 0, bottom: sheetEl?.offsetHeight ?? 0 };
+      setInset((prev) => (prev.top === next.top && prev.bottom === next.bottom ? prev : next));
+    };
+    const observer = new ResizeObserver(remeasure);
+    if (topEl) observer.observe(topEl);
+    if (sheetEl) observer.observe(sheetEl);
+    remeasure();
+    return () => observer.disconnect();
+  }, [topEl, sheetEl]);
   const [fetchMatrix, matrix] = useLazyRoadMatrixQuery();
   // With SID groups chosen, the route is only those stops: map, order, Prev/Next, links.
   const modelFor = (groups: string[]) =>
@@ -187,63 +235,96 @@ export function MapCard() {
   const routeLinkCount = Math.min(ahead.length, GOOGLE_MAPS_MAX_STOPS);
   const measure = optimized?.metric === 'road' ? 'by road' : 'straight-line';
 
-  return (
-    <section className="card map-card">
-      <div className="card-head">
-        <div>
-          <h2>Route map</h2>
-          <span className="muted small">
-            {pendingOnMap.length} to go
-            {groupOrder.length > 0 && <> (SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} of {allPending.length})</>}
-            {model.unlocated > 0 && <span className="amber-text"> · {model.unlocated} not on map</span>}
-          </span>
-        </div>
-        <button
-          className={`button small-btn${location.status === 'on' ? ' located-btn' : ''}`}
-          onClick={locateMe}
-          disabled={location.status === 'locating' || location.status === 'insecure'}
-        >
-          {location.status === 'on' ? '◉ Center on me' : '◎ My location'}
-        </button>
-      </div>
-      {LOCATION_MESSAGE[location.status] && (
-        <p className={`small ${location.status === 'locating' ? 'muted' : 'amber-text'}`}>{LOCATION_MESSAGE[location.status]}</p>
-      )}
+  const markDelivered = (alsoHere: number[] = []) => {
+    if (!current) return;
+    const numbers = [current.stopNumber, ...alsoHere];
+    for (const n of numbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: true } }));
+    const where = house ? `${house} ${street?.trim() ?? ''}` : `#${current.stopNumber}`;
+    setUndo({ stopNumbers: numbers, label: numbers.length > 1 ? `${numbers.length} stops at ${where}` : where });
+  };
+  const undoDelivered = () => {
+    if (!undo) return;
+    for (const n of undo.stopNumbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: false } }));
+    dispatch(currentStopSet(undo.stopNumbers[0]));
+    setUndo(null);
+  };
+  // Other stops at this same address (apartments): delivered together if the driver wants.
+  const hereToo = current ? sameAddressStops(current.stop, drafts) : [];
+  // The next stops' SIDs, to pull from the shelves before walking back to the truck.
+  const upcoming = index >= 0 ? pendingOnMap.slice(index + 1, index + 6) : [];
+  // Arrived: the driver's GPS is right at the stop's entry.
+  const arrived =
+    !!me && !!entry && distanceMeters({ latitude: me.lat, longitude: me.lng }, { latitude: entry.lat, longitude: entry.lng }) <= ARRIVED_M;
+  if (arrived && current && buzzedFor.current !== current.stopNumber) {
+    buzzedFor.current = current.stopNumber;
+    navigator.vibrate?.(150);
+  }
+  // Progress of the whole route and when it should end (road time + time at each stop).
+  const doneCount = drafts.filter((d) => d.completed).length;
+  const finishAt = road.currentData
+    ? Date.now() + (road.currentData.duration_s + pendingOnMap.length * (settings.stopMinutes ?? 2) * 60) * 1000
+    : null;
+  const onHandleDown = (e: PointerEvent) => {
+    drag.current = { y: e.clientY, moved: false };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onHandleMove = (e: PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dy = e.clientY - d.y;
+    if (Math.abs(dy) < 30) return;
+    d.moved = true;
+    setSheetOpen(dy < 0);
+  };
+  const onHandleUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d && !d.moved) setSheetOpen((o) => !o);
+  };
+  const onStopTouchStart = (e: TouchEvent) => {
+    const t = e.touches[0];
+    swipe.current = { x: t.clientX, y: t.clientY };
+  };
+  const onStopTouchEnd = (e: TouchEvent) => {
+    const start = swipe.current;
+    swipe.current = null;
+    const t = e.changedTouches[0];
+    if (!start) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    // A clear sideways swipe only, so scrolling the sheet doesn't change the stop.
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+  };
+  const sidLabel = groupOrder.map(groupLabel).join(', ');
+  const nextGroup = groupOrder.length > 0 && allPending.length > 0;
 
-      {(pendingOnMap.length > 2 || groupsOnMap.length > 1) && (
-        <div className="order-bar">
-          <div className="segmented order-toggle" role="group" aria-label="Stop order">
-            <button className={orderMode === 'groundcloud' ? 'on' : ''} onClick={() => dispatch(orderModeSet('groundcloud'))}>
-              GC #
-            </button>
-            <button
-              className={orderMode === 'optimized' ? 'on' : ''}
-              disabled={optimizing}
-              onClick={() => (optimized ? dispatch(orderModeSet('optimized')) : optimize())}
-            >
-              {optimizing ? 'Optimizing…' : 'Optimized'}
-            </button>
-          </div>
-          {optimized && (
-            <button className="button ghost small-btn" disabled={optimizing} onClick={() => optimize()} title="Re-optimize the stops left">
-              ↻ {me ? 'From here' : 'Again'}
-            </button>
-          )}
-          {priorityOnMap > 0 && (
-            <label className="check priority-check">
-              <input type="checkbox" checked={priorityFirst} onChange={(e) => togglePriority(e.target.checked)} />
-              Businesses first ({priorityOnMap}) — they close at {formatHhmm(rules.businessCloseAt)}
-            </label>
-          )}
+  return (
+    <section className="map-screen" style={{ '--sheet-h': `${inset.bottom}px` } as CSSProperties}>
+      <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
+        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} inset={sheetOpen ? { ...inset, bottom: 0 } : inset} />
+      </Suspense>
+
+      {/* Top bar: how much is left, which SID group, and the driver's position. */}
+      <div className="map-top" ref={setTopEl}>
+        <div className="map-top-bar">
+          <span className="pill pill-count" title={`${doneCount} of ${drafts.length} done`}>
+            <strong>{pendingOnMap.length}</strong>
+            <span className="pill-sub">left</span>
+            {finishAt !== null && (
+              // Short on purpose ("≈4:43"): the bar must fit a phone; the full time is in the tooltip.
+              <span className="muted pill-eta" title={`Done ≈ ${formatClock(finishAt)}`}>≈{formatClock(finishAt).replace(/\s?[AP]M$/i, '')}</span>
+            )}
+          </span>
           {groupsOnMap.length > 1 && (
-            <label className="group-picker">
-              <span className="muted small">Only SID</span>
+            <label className="pill pill-select">
+              <span className="muted">SID</span>
               <select
                 value={groupOrder.length === 1 ? groupOrder[0] : groupOrder.length > 1 ? groupOrder.join(',') : ''}
                 disabled={optimizing}
                 onChange={(e) => selectGroup(e.target.value)}
+                aria-label="Only this SID group"
               >
-                <option value="">All stops ({allPending.length})</option>
+                <option value="">All ({allPending.length})</option>
                 {/* A combination chosen in an earlier version stays shown until changed. */}
                 {groupOrder.length > 1 && <option value={groupOrder.join(',')}>{groupOrder.map(groupLabel).join(' + ')}</option>}
                 {groupsOnMap.map((g) => (
@@ -254,8 +335,220 @@ export function MapCard() {
               </select>
             </label>
           )}
+          <button
+            className="pill pill-btn push-right"
+            // Flips what's on screen now; Driving settings has Auto to follow the sun again.
+            onClick={() => dispatch(settingsChanged({ theme: isLight ? 'dark' : 'light' }))}
+            aria-label={isLight ? 'Dark screen' : 'Light screen for sun'}
+            title={isLight ? 'Dark screen' : 'Light screen for sun'}
+          >
+            {isLight ? '☾' : '☀'}
+          </button>
+          <button
+            className={`pill pill-btn${location.status === 'on' ? ' located-btn' : ''}`}
+            onClick={locateMe}
+            disabled={location.status === 'locating' || location.status === 'insecure'}
+            aria-label={location.status === 'on' ? 'Center on me' : 'Show my location'}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden fill={location.status === 'on' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+              <path d="M3 11 21 3l-8 18-2-8-8-2Z" />
+            </svg>
+          </button>
         </div>
-      )}
+        {LOCATION_MESSAGE[location.status] && (
+          <p className={`pill pill-note small ${location.status === 'locating' ? 'muted' : 'amber-text'}`}>{LOCATION_MESSAGE[location.status]}</p>
+        )}
+        {alerts.message && <p className="pill pill-note small amber-text alert-note">{alerts.message}</p>}
+        {model.unlocated > 0 && (
+          <p className="pill pill-note small amber-text">
+            {model.unlocated} stop{model.unlocated === 1 ? '' : 's'} not on the map — check {model.unlocated === 1 ? 'it' : 'them'} in Stops.
+          </p>
+        )}
+        {!online && <p className="pill pill-note small amber-text">Offline — new addresses won't be located until you're back online.</p>}
+      </div>
+
+      {/* Bottom sheet: the current stop, always in view; pulled up, the rest of the route. */}
+      <div className={`sheet${sheetOpen ? ' open' : ''}${arrived ? ' arrived' : ''}`} ref={setSheetEl}>
+        <div
+          className="route-progress"
+          role="progressbar"
+          aria-label={`${doneCount} of ${drafts.length} stops done`}
+          aria-valuenow={doneCount}
+          aria-valuemax={drafts.length}
+        >
+          <span style={{ width: `${drafts.length ? (doneCount / drafts.length) * 100 : 0}%` }} />
+        </div>
+        <button
+          className="sheet-handle"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={() => (drag.current = null)}
+          aria-expanded={sheetOpen}
+          aria-label={sheetOpen ? 'Show less' : 'Show more: order, notes and settings'}
+        >
+          <span className="grip" aria-hidden />
+          <span className="handle-label">
+            {doneCount}/{drafts.length} done · {sheetOpen ? 'Less ▾' : 'More ▴'}
+          </span>
+        </button>
+        {undo && (
+          <div className="undo-toast" role="status">
+            <span>Delivered {undo.label}</span>
+            <button className="undo-btn" onClick={undoDelivered}>Undo</button>
+          </div>
+        )}
+        <div className="sheet-body">
+          {current ? (
+            <div className="current-stop" onTouchStart={onStopTouchStart} onTouchEnd={onStopTouchEnd}>
+              {/* The street, big; the house number is in its own box below, not repeated here. */}
+              <div className="current-addr">
+                <strong>{house ? street?.trim() : current.stop.addressRaw}</strong>
+                {current.stop.addressLine2 && <span className="addr2"> · {current.stop.addressLine2}</span>}
+              </div>
+              <div className="meta current-meta">
+                <span className="gc-tag">GC #{current.stopNumber}</span>
+                {current.stop.customerName && <span>{current.stop.customerName}</span>}
+                {current.stop.stopType === 'pickup' && (
+                  <span className="tag pickup">
+                    Pickup {formatWindow(pickupWindowOf(current.stop, rules))}
+                    {arrivalOf(current.stopNumber) !== undefined && <> · ≈ {formatClock(arrivalOf(current.stopNumber)!)}</>}
+                  </span>
+                )}
+                {current.state === 'check' && <span className="tag amber">Check map match</span>}
+              </div>
+              {arrived && <div className="side-bar arrived-bar">● You're here</div>}
+              {current.stop.customerNotes && (
+                <div className="side-bar notes-bar">
+                  <span aria-hidden>✎</span> {current.stop.customerNotes}
+                </div>
+              )}
+              {current.driveway?.isPrivate ? (
+                <div className="side-bar driveway-bar" title="Navigation goes to the road entry">
+                  ⚠ Private driveway · {Math.round(current.driveway.distanceM)} m
+                </div>
+              ) : arrivalSide ? (
+                <div className={`side-bar side-${arrivalSide}`}>{arrivalSide === 'right' ? 'House on the RIGHT ▶' : '◀ House on the LEFT'}</div>
+              ) : null}
+              {/* What the driver needs from the truck, readable at a glance from the seat. */}
+              {/* In the order they're used: SID at the shelf, house # at the door, how many boxes. */}
+              <div className="load-facts">
+                <div className={`fact sid-fact${sameSid.length > 0 ? ' shared-sid' : ''}`}>
+                  <strong>{current.stop.shelfId ?? '—'}</strong>
+                  <span>SID</span>
+                </div>
+                {house && (
+                  <div className="fact house-fact">
+                    <strong>{house}</strong>
+                    <span>House</span>
+                  </div>
+                )}
+                <div className={`fact pkg-fact${current.stop.packageCount > 1 ? ' multi' : ''}`}>
+                  <strong>{current.stop.packageCount}</strong>
+                  <span>{current.stop.packageCount === 1 ? 'pkg' : 'pkgs'}</span>
+                </div>
+              </div>
+              {sameSid.length > 0 && (
+                <p className="small amber-text sid-note">
+                  SID {current.stop.shelfId} is also on{' '}
+                  {sameSid.map((d) => `#${d.stopNumber} (${houseNumberOf(d.addressRaw) ?? d.addressRaw})`).join(', ')} — match the house number.
+                </p>
+              )}
+              <div className="row stop-actions">
+                <a className="button primary" href={links!.apple} target="_blank" rel="noreferrer">
+                  Navigate
+                </a>
+                <a className="button" href={links!.google} target="_blank" rel="noreferrer">
+                  Google
+                </a>
+                <button className="button done-btn" onClick={() => markDelivered()}>
+                  Delivered ✓
+                </button>
+              </div>
+              {hereToo.length > 0 && (
+                <div className="here-too">
+                  <span className="small">
+                    {hereToo.length + 1} stops at this address:{' '}
+                    {[current.stop, ...hereToo].map((d) => (d.addressLine2 ? `${d.addressLine2}` : `#${d.stopNumber}`)).join(', ')}
+                  </span>
+                  <button className="button small-btn done-btn" onClick={() => markDelivered(hereToo.map((d) => d.stopNumber))}>
+                    All {hereToo.length + 1} delivered
+                  </button>
+                </div>
+              )}
+              {upcoming.length > 0 && (
+                <div className="upcoming" aria-label="Next SIDs to pull">
+                  <span className="upcoming-label">Next</span>
+                  {upcoming.map((m) => (
+                    <button key={m.stopNumber} className="upcoming-chip" onClick={() => dispatch(currentStopSet(m.stopNumber))}>
+                      <strong>{m.stop.shelfId ?? '—'}</strong>
+                      <span>{houseNumberOf(m.stop.addressRaw) ?? `#${m.stopNumber}`}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {/* Delivered already moves on; stepping is for looking ahead (or swipe the stop). */}
+              <div className="stepper-mini">
+                <button className="step-btn" disabled={index <= 0} onClick={() => go(-1)} aria-label="Previous stop">‹</button>
+                <span className="muted small">Stop {index + 1} of {pendingOnMap.length}</span>
+                <button className="step-btn" disabled={index >= pendingOnMap.length - 1} onClick={() => go(1)} aria-label="Next stop">›</button>
+              </div>
+            </div>
+          ) : nextGroup ? (
+            <div className="group-done">
+              <p className="good small">SID {sidLabel} done. Pick the next SID group at the top, or</p>
+              <button className="button primary" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
+                Show the other {allPending.length} stops
+              </button>
+            </div>
+          ) : (
+            <p className="good small">All stops on the map are done.</p>
+          )}
+
+          {sheetOpen && (
+            <div className="sheet-more">
+              {routeLink && (
+                <a className="button ghost full-btn" href={routeLink} target="_blank" rel="noreferrer">
+                  Next {routeLinkCount} stops in Google Maps
+                  {ahead.length > routeLinkCount && <span className="muted"> · of {ahead.length}</span>}
+                </a>
+              )}
+              {pendingOnMap.length > 2 && (
+                <div className="order-bar">
+                  <div className="segmented order-toggle" role="group" aria-label="Stop order">
+                    <button className={orderMode === 'groundcloud' ? 'on' : ''} onClick={() => dispatch(orderModeSet('groundcloud'))}>
+                      GC #
+                    </button>
+                    <button
+                      className={orderMode === 'optimized' ? 'on' : ''}
+                      disabled={optimizing}
+                      onClick={() => (optimized ? dispatch(orderModeSet('optimized')) : optimize())}
+                    >
+                      {optimizing ? 'Optimizing…' : 'Optimized'}
+                    </button>
+                  </div>
+                  {optimized && (
+                    <button className="button ghost small-btn" disabled={optimizing} onClick={() => optimize()} title="Re-optimize the stops left">
+                      ↻ {me ? 'From here' : 'Again'}
+                    </button>
+                  )}
+                  {priorityOnMap > 0 && (
+                    <label className="check priority-check">
+                      <input type="checkbox" checked={priorityFirst} onChange={(e) => togglePriority(e.target.checked)} />
+                      Businesses first ({priorityOnMap}) — they close at {formatHhmm(rules.businessCloseAt)}
+                    </label>
+                  )}
+                </div>
+              )}
+      {/* Route details are long: folded into notes the driver opens when they want them. */}
+      <details className="route-notes">
+        <summary>
+          <span>Notes</span>
+          <span className="muted">
+            {road.currentData && <> · {miles(road.currentData.distance_m)} mi · {formatDuration(road.currentData.duration_s)}</>}
+          </span>
+          {timeCheck && timeCheck.late.length > 0 && <span className="amber-text"> · {timeCheck.late.length} outside their time</span>}
+        </summary>
       {optimized && (
         <p className="muted small order-note">
           {(optimized.groupOrder?.length ?? 0) > 0 && (
@@ -336,115 +629,13 @@ export function MapCard() {
           'Road directions unavailable — showing straight lines.'
         ) : null}
       </p>
+      </details>
 
-      <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
-        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} />
-      </Suspense>
-
-      {current ? (
-        <div className="current-stop">
-          <div className="current-head">
-            <span className="current-num">#{current.stopNumber}</span>
-            <div className="current-addr">
-              <strong>
-                {house && <span className="house-num">{house}</span>}
-                {street}
-              </strong>
-              {current.stop.addressLine2 && <span className="addr2"> · {current.stop.addressLine2}</span>}
-              {current.stop.customerName && <div className="meta">{current.stop.customerName}</div>}
-              {current.stop.customerNotes && <div className="cust-notes">{current.stop.customerNotes}</div>}
-              {current.stop.stopType === 'pickup' && (
-                <div className="meta">
-                  Pickup window <strong className="text">{formatWindow(pickupWindowOf(current.stop, rules))}</strong>
-                  {arrivalOf(current.stopNumber) !== undefined && <> · arrive ≈ {formatClock(arrivalOf(current.stopNumber)!)}</>}
-                </div>
-              )}
-              {current.state === 'check' && <span className="tag amber">Check map match</span>}
-            </div>
-          </div>
-          {current.driveway?.isPrivate ? (
-            <div className="side-bar driveway-bar">
-              Private driveway · {Math.round(current.driveway.distanceM)} m from the road. Navigation goes to the entry.
-            </div>
-          ) : arrivalSide ? (
-            <div className={`side-bar side-${arrivalSide}`}>{arrivalSide === 'right' ? 'House on the RIGHT ▶' : '◀ House on the LEFT'}</div>
-          ) : null}
-          {/* What the driver needs from the truck, readable at a glance from the seat. */}
-          <div className="load-facts">
-            <div className="fact">
-              <strong>{current.stop.packageCount}</strong>
-              <span>{current.stop.packageCount === 1 ? 'package' : 'packages'}</span>
-            </div>
-            <div className={`fact${sameSid.length > 0 ? ' shared-sid' : ''}`}>
-              <strong>{current.stop.shelfId ?? '—'}</strong>
-              <span>SID / shelf</span>
-            </div>
-            {house && (
-              <div className="fact house-fact">
-                <strong>{house}</strong>
-                <span>House #</span>
-              </div>
-            )}
-            {current.stop.stopType === 'pickup' && (
-              <div className="fact pickup-fact">
-                <strong>P</strong>
-                <span>pickup</span>
-              </div>
-            )}
-          </div>
-          {sameSid.length > 0 && (
-            <p className="small amber-text sid-note">
-              SID {current.stop.shelfId} is also on{' '}
-              {sameSid.map((d) => `#${d.stopNumber} (${houseNumberOf(d.addressRaw) ?? d.addressRaw})`).join(', ')} — match the house number.
-            </p>
-          )}
-          {/* Pinned above the tab bar so every button sits at the same spot on screen, whatever the stop shows. */}
-          <div className="stop-dock">
-            <div className="row">
-              <a className="button primary" href={links!.apple} target="_blank" rel="noreferrer">
-                Navigate
-              </a>
-              <a className="button" href={links!.google} target="_blank" rel="noreferrer">
-                Google Maps
-              </a>
-              <button
-                className="button done-btn push-right"
-                onClick={() => dispatch(stopUpdated({ stopNumber: current.stopNumber, changes: { completed: true } }))}
-              >
-                Delivered
-              </button>
-            </div>
-            {routeLink ? (
-              <a className="button ghost full-btn" href={routeLink} target="_blank" rel="noreferrer">
-                Next {routeLinkCount} stops in Google Maps
-                {ahead.length > routeLinkCount && <span className="muted"> · of {ahead.length}</span>}
-              </a>
-            ) : (
-              <span className="button ghost full-btn disabled" aria-disabled>Last stop</span>
-            )}
-            <div className="row stepper">
-              <button className="button ghost" disabled={index <= 0} onClick={() => go(-1)}>‹ Prev</button>
-              <span className="muted small">{index + 1} of {pendingOnMap.length}</span>
-              <button className="button ghost" disabled={index >= pendingOnMap.length - 1} onClick={() => go(1)}>Next ›</button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        groupOrder.length > 0 && allPending.length > 0 ? (
-          <div className="group-done">
-            <p className="good small">
-              SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} done. Pick the next SID group above, or
-            </p>
-            <button className="button primary" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
-              Show the other {allPending.length} stops
-            </button>
-          </div>
-        ) : (
-          <p className="good small">All stops on the map are done.</p>
-        )
-      )}
-      {alerts.message && <p className="small amber-text alert-note">{alerts.message}</p>}
       <DriverSettingsPanel onVoiceEnabled={alerts.unlock} onRightSide={setRightSide} rightSideDisabled={optimizing} />
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

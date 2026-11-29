@@ -56,7 +56,7 @@ export function LeftoversCard({ onAdded }: { onAdded?: () => void } = {}) {
     ].filter(Boolean);
     const summary = parts.join(' · ');
 
-    if (added.length > 0) onAdded?.();
+    if (added.length > 0 || reopened.length > 0) onAdded?.();
     const toLocate = [...added, ...relocate].filter((d) => area || d.zip);
     const complete = toLocate.length === added.length + relocate.length;
     if (!complete) {
