@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
-import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
+import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopKindSet, stopUpdated, type StopKindFilter } from '../../store/routeSlice';
 import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
 import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
@@ -33,6 +33,16 @@ const LOCATION_MESSAGE: Partial<Record<LocationStatus, string>> = {
 /** Show "house on the right/left" only when coming from this close (see `near`). */
 const SIDE_HINT_MAX_M = 400;
 
+/** The kinds of stop the map can show on their own, as listed in the top bar's filter. */
+const KINDS: { kind: StopKindFilter; label: string; note: string }[] = [
+  { kind: 'business', label: 'Businesses', note: 'businesses' },
+  { kind: 'pickup', label: 'Pickups', note: 'pickups' },
+];
+const isKind = (d: Parameters<typeof isPriorityStop>[0], kind: StopKindFilter) =>
+  kind === 'pickup' ? d.stopType === 'pickup' : isPriorityStop(d);
+/** Filter values for a kind ("kind:pickup"), apart from SID groups ("1", "FL"). */
+const KIND_PREFIX = 'kind:';
+
 // Leaflet is only loaded once there is something to show.
 const RouteMap = lazy(() => import('./RouteMap'));
 
@@ -43,7 +53,7 @@ const RouteMap = lazy(() => import('./RouteMap'));
  */
 export function MapCard() {
   const dispatch = useAppDispatch();
-  const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, groupOrder, optimizeRequest, settings } = useAppSelector((s) => s.route);
+  const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, groupOrder, stopKind, optimizeRequest, settings } = useAppSelector((s) => s.route);
   const order = orderMode === 'optimized' ? optimized?.order : null;
   const location = useDriverLocation();
   const me = location.status === 'on' ? location.position : null;
@@ -92,17 +102,17 @@ export function MapCard() {
     return () => observer.disconnect();
   }, [topEl, sheetEl]);
   const [fetchMatrix, matrix] = useLazyRoadMatrixQuery();
-  // With SID groups chosen, the route is only those stops: map, order, Prev/Next, links.
-  const modelFor = (groups: string[]) =>
+  // With SID groups (or businesses only) chosen, the route is only those stops: map, order, Prev/Next, links.
+  const modelFor = (groups: string[], kind: StopKindFilter | null) =>
     buildMapModel(
-      groups.length > 0 ? drafts.filter((d) => groups.includes(shelfGroup(d.shelfId) ?? '')) : drafts,
+      drafts.filter((d) => (groups.length === 0 || groups.includes(shelfGroup(d.shelfId) ?? '')) && (!kind || isKind(d, kind))),
       geo,
       currentStopNumber,
       order,
       settings.drivewayThresholdM,
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const model = useMemo(() => modelFor(groupOrder), [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM, groupOrder]);
+  const model = useMemo(() => modelFor(groupOrder, stopKind), [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM, groupOrder, stopKind]);
   const alerts = useDrivewayAlerts(me, model, settings.voiceAlerts);
 
   // Road geometry for the whole pending sequence: it only changes when the order or the
@@ -137,8 +147,10 @@ export function MapCard() {
     ...groupOrder,
   ]);
   const groupCount = (g: string) => allPending.filter((d) => shelfGroup(d.shelfId) === g).length;
+  const kindCount = (kind: StopKindFilter) => allPending.filter((d) => isKind(d, kind)).length;
+  const kindsOnMap = KINDS.filter((k) => kindCount(k.kind) > 0 || stopKind === k.kind);
 
-  if (model.markers.length === 0 && groupOrder.length === 0) return null;
+  if (model.markers.length === 0 && groupOrder.length === 0 && !stopKind) return null;
 
   const current = model.current;
   const pendingOnMap = model.sequence;
@@ -179,10 +191,10 @@ export function MapCard() {
   const timing = { rules, now: nowDate, stopMinutes: settings.stopMinutes ?? 2, speedMps };
   // Road distances between nearby stops come from the server (cached there and here);
   // without them (no key, offline) the optimizer falls back to straight lines.
-  const optimize = async (withPriority = priorityFirst, rightSide: RightSideMode = settings.rightSide, groups: string[] = groupOrder) => {
+  const optimize = async (withPriority = priorityFirst, rightSide: RightSideMode = settings.rightSide, groups: string[] = groupOrder, kind: StopKindFilter | null = stopKind) => {
     const from = me ? { latitude: me.lat, longitude: me.lng } : null;
     // A new choice of groups changes which stops are in the route: build that route now.
-    const target = groups === groupOrder ? model : modelFor(groups);
+    const target = groups === groupOrder && kind === stopKind ? model : modelFor(groups, kind);
     const points = optimizationPoints(target, from);
     if (!points) return;
     let distance;
@@ -203,11 +215,17 @@ export function MapCard() {
   };
   // SID groups with stops left ("1", "2", "FL"…): the driver can pick which to do first.
   const groupLabel = (g: string) => (g === 'FL' ? 'FL' : `${g}…`);
-  // One SID group at a time ("" = all stops); applies right away, it's an explicit choice.
+  // One SID group at a time ("" = all stops), or one kind of stop; applies right away, it's an explicit choice.
   const selectGroup = (value: string) => {
+    if (value.startsWith(KIND_PREFIX)) {
+      const kind = value.slice(KIND_PREFIX.length) as StopKindFilter;
+      dispatch(stopKindSet(kind));
+      optimize(priorityFirst, settings.rightSide, [], kind);
+      return;
+    }
     const next = value ? value.split(',') : [];
     dispatch(groupOrderSet(next));
-    optimize(priorityFirst, settings.rightSide, next);
+    optimize(priorityFirst, settings.rightSide, next, null);
   };
   const setRightSide = (mode: RightSideMode) => {
     dispatch(settingsChanged({ rightSide: mode }));
@@ -300,8 +318,9 @@ export function MapCard() {
     // A clear sideways swipe only, so scrolling the sheet doesn't change the stop.
     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
   };
-  const sidLabel = groupOrder.map(groupLabel).join(', ');
-  const nextGroup = groupOrder.length > 0 && allPending.length > 0;
+  const kindInfo = KINDS.find((k) => k.kind === stopKind);
+  const sidLabel = kindInfo ? kindInfo.label : `SID ${groupOrder.map(groupLabel).join(', ')}`;
+  const nextGroup = (groupOrder.length > 0 || !!stopKind) && allPending.length > 0;
 
   return (
     <section className="map-screen" style={{ '--sheet-h': `${inset.bottom}px` } as CSSProperties}>
@@ -320,16 +339,21 @@ export function MapCard() {
               <span className="muted pill-eta" title={`Done ≈ ${formatClock(finishAt)}`}>≈{formatClock(finishAt).replace(/\s?[AP]M$/i, '')}</span>
             )}
           </span>
-          {groupsOnMap.length > 1 && (
+          {(groupsOnMap.length > 1 || kindsOnMap.length > 0) && (
             <label className="pill pill-select">
               <span className="muted">SID</span>
               <select
-                value={groupOrder.length === 1 ? groupOrder[0] : groupOrder.length > 1 ? groupOrder.join(',') : ''}
+                value={stopKind ? KIND_PREFIX + stopKind : groupOrder.length === 1 ? groupOrder[0] : groupOrder.length > 1 ? groupOrder.join(',') : ''}
                 disabled={optimizing}
                 onChange={(e) => selectGroup(e.target.value)}
-                aria-label="Only this SID group"
+                aria-label="Only this SID group or kind of stop"
               >
                 <option value="">All ({allPending.length})</option>
+                {kindsOnMap.map((k) => (
+                  <option key={k.kind} value={KIND_PREFIX + k.kind}>
+                    {k.label} ({kindCount(k.kind)})
+                  </option>
+                ))}
                 {/* A combination chosen in an earlier version stays shown until changed. */}
                 {groupOrder.length > 1 && <option value={groupOrder.join(',')}>{groupOrder.map(groupLabel).join(' + ')}</option>}
                 {groupsOnMap.map((g) => (
@@ -501,8 +525,8 @@ export function MapCard() {
             </div>
           ) : nextGroup ? (
             <div className="group-done">
-              <p className="good small">SID {sidLabel} done. Pick the next SID group at the top, or</p>
-              <button className="button primary" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
+              <p className="good small">{sidLabel} done. Pick the next SID group at the top, or</p>
+              <button className="button primary" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, [], null); }}>
                 Show the other {allPending.length} stops
               </button>
             </div>
@@ -562,6 +586,7 @@ export function MapCard() {
         )}
       {optimized && (
         <p className="muted small order-note">
+          {kindInfo && <>Only <strong className="text">{kindInfo.note}</strong>.{' '}</>}
           {(optimized.groupOrder?.length ?? 0) > 0 && (
             <>
               Only SID <strong className="text">{optimized.groupOrder!.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(' + ')}</strong>.{' '}
