@@ -115,6 +115,13 @@ h1 { font-size: 1.75rem; margin: 0; letter-spacing: -0.02em; }
 a.button { text-decoration: none; }
 .done-btn { background: rgba(61, 220, 132, 0.15); border-color: rgba(61, 220, 132, 0.5); color: var(--good); }
 .stepper { justify-content: space-between; align-items: center; }
+/* Current-stop actions: fixed just above the tab bar (52px buttons + 12px padding + 1px border). */
+.stop-dock { position: fixed; left: 0; right: 0; bottom: calc(65px + env(safe-area-inset-bottom)); z-index: 1100;
+  max-width: 720px; margin: 0 auto; box-sizing: border-box; padding: 8px max(16px, env(safe-area-inset-left)) 8px;
+  background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line); }
+.stop-dock .row { margin-top: 0; flex-wrap: nowrap; }
+.stop-dock .full-btn { margin: 8px 0; }
+.app.with-tabs:has(.stop-dock) { padding-bottom: calc(88px + 172px + env(safe-area-inset-bottom)); }
 .order-bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .order-bar .order-toggle { flex: 1 1 0; min-height: 36px; }
 .order-bar .small-btn { flex: 0 0 auto; }
@@ -123,11 +130,14 @@ a.button { text-decoration: none; }
   box-shadow: 0 0 0 6px rgba(76, 141, 255, 0.25), 0 1px 4px rgba(0, 0, 0, 0.5); }
 .located-btn { color: var(--blue); border-color: rgba(76, 141, 255, 0.5); }
 .drive-summary { margin: 8px 0 0; min-height: 1.2em; }
-.load-facts { display: flex; gap: 10px; margin-top: 12px; }
-.load-facts .fact { flex: 1; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px;
-  padding: 10px 12px; display: flex; flex-direction: column; align-items: flex-start; }
-.load-facts .fact strong { font-size: 2.4rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.load-facts .fact span { margin-top: 4px; font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.load-facts { display: flex; gap: 8px; margin-top: 12px; }
+/* min-width 0 + viewport-scaled digits: a wide house number must never push the page past the screen
+   (on a phone that rescales the whole page and moves every button). */
+.load-facts .fact { flex: 1 1 auto; min-width: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px; display: flex; flex-direction: column; align-items: flex-start; }
+.load-facts .fact strong { max-width: 100%; font-size: clamp(1.5rem, 8vw, 2.4rem); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.load-facts .fact span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  margin-top: 4px; font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .load-facts .house-fact { border-color: rgba(76, 141, 255, 0.5); }
 .load-facts .house-fact strong { color: var(--blue); }
 .load-facts .shared-sid { border-color: rgba(245, 179, 1, 0.6); }
@@ -186,18 +196,14 @@ a.button { text-decoration: none; }
 .show-on-map { padding: 8px 12px 0; }
 
 /* SID groups to do first */
-.group-picker { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.group-picker > .muted { margin: 0 2px 0 0; }
-.chip { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border-radius: 18px; font: inherit;
-  font-size: 0.85rem; font-weight: 650; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); cursor: pointer; }
-.chip.on { background: rgba(76, 141, 255, 0.18); border-color: var(--blue); color: var(--blue); }
-.chip:disabled { opacity: 0.5; cursor: wait; }
-.chip-rank { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--blue);
-  color: #fff; font-size: 0.7rem; font-weight: 800; }
-.chip-count { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .full-btn { width: 100%; margin-top: 10px; box-sizing: border-box; }
 
 .field textarea { font: inherit; font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); resize: vertical; }
 .field textarea:focus { outline: 2px solid var(--blue); outline-offset: -1px; }
-.map-filter { flex-basis: 100%; min-height: 36px; margin-top: 4px; }
+.group-done { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.group-picker { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }
+.group-picker > .muted { margin: 0; white-space: nowrap; }
+.group-picker select { flex: 1; min-width: 0; min-height: 40px; padding: 0 10px; font: inherit; font-size: 16px; font-weight: 600;
+  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.group-picker select:focus { outline: 2px solid var(--blue); outline-offset: -1px; }

@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
 import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, filterMapModel, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize';
@@ -44,10 +44,17 @@ export function MapCard() {
   const me = location.status === 'on' ? location.position : null;
   const [focusMe, setFocusMe] = useState(0);
   const [fetchMatrix, matrix] = useLazyRoadMatrixQuery();
-  const model = useMemo(
-    () => buildMapModel(drafts, geo, currentStopNumber, order, settings.drivewayThresholdM),
-    [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM],
-  );
+  // With SID groups chosen, the route is only those stops: map, order, Prev/Next, links.
+  const modelFor = (groups: string[]) =>
+    buildMapModel(
+      groups.length > 0 ? drafts.filter((d) => groups.includes(shelfGroup(d.shelfId) ?? '')) : drafts,
+      geo,
+      currentStopNumber,
+      order,
+      settings.drivewayThresholdM,
+    );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const model = useMemo(() => modelFor(groupOrder), [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM, groupOrder]);
   const alerts = useDrivewayAlerts(me, model, settings.voiceAlerts);
 
   // Road geometry for the whole pending sequence: it only changes when the order or the
@@ -65,25 +72,6 @@ export function MapCard() {
   // currentData: only the result for these exact points (data would show the previous route while loading).
   const roadPath = road.currentData?.path ?? null;
 
-  // With SID groups chosen, the map shows only those stops (unless the driver asks for all).
-  const [showAllOnMap, setShowAllOnMap] = useState(false);
-  const filtering = groupOrder.length > 0 && !showAllOnMap;
-  const mapView = useMemo(
-    () => (filtering ? filterMapModel(model, (m) => groupOrder.includes(shelfGroup(m.stop.shelfId) ?? '')) : model),
-    [filtering, model, groupOrder],
-  );
-  // Road geometry for just the shown stops, so the line doesn't run to hidden ones.
-  const viewRoadPoints = useMemo(
-    () =>
-      mapView.sequence.map((m) => {
-        const p = drivePoint(m);
-        return { lat: Number(p.lat.toFixed(5)), lng: Number(p.lng.toFixed(5)) };
-      }),
-    [mapView.sequence],
-  );
-  const viewRoad = useRoadPathQuery(filtering && viewRoadPoints.length >= 2 ? { points: viewRoadPoints } : skipToken);
-  const viewRoadPath = filtering ? (viewRoad.currentData?.path ?? null) : roadPath;
-
   // Another card (leftover packages) asks for a fresh optimization once its stops are on the map.
   const optimizeRef = useRef<() => void>(() => {});
   const lastRequest = useRef(optimizeRequest);
@@ -93,7 +81,16 @@ export function MapCard() {
     optimizeRef.current();
   }, [optimizeRequest]);
 
-  if (model.markers.length === 0) return null;
+  // SID groups among all pending stops (not only the chosen ones), for the chips.
+  const allPending = drafts.filter((d) => !d.completed);
+  // Chosen groups stay listed when finished, so they can be unselected.
+  const groupsOnMap = sortShelfGroups([
+    ...allPending.map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null),
+    ...groupOrder,
+  ]);
+  const groupCount = (g: string) => allPending.filter((d) => shelfGroup(d.shelfId) === g).length;
+
+  if (model.markers.length === 0 && groupOrder.length === 0) return null;
 
   const current = model.current;
   const pendingOnMap = model.sequence;
@@ -131,7 +128,9 @@ export function MapCard() {
   // without them (no key, offline) the optimizer falls back to straight lines.
   const optimize = async (withPriority = priorityFirst, rightSide: RightSideMode = settings.rightSide, groups: string[] = groupOrder) => {
     const from = me ? { latitude: me.lat, longitude: me.lng } : null;
-    const points = optimizationPoints(model, from);
+    // A new choice of groups changes which stops are in the route: build that route now.
+    const target = groups === groupOrder ? model : modelFor(groups);
+    const points = optimizationPoints(target, from);
     if (!points) return;
     let distance;
     try {
@@ -140,7 +139,7 @@ export function MapCard() {
     } catch {
       distance = undefined;
     }
-    const result = computeOptimizedOrder(model, from, withPriority, distance, rightSide, { ...timing, now: new Date() }, groups);
+    const result = computeOptimizedOrder(target, from, withPriority, distance, rightSide, { ...timing, now: new Date() }, groups);
     if (result) dispatch(routeOptimized(result));
   };
   optimizeRef.current = () => void optimize();
@@ -150,12 +149,12 @@ export function MapCard() {
     if (optimized) optimize(on); // apply right away to the current optimized order
   };
   // SID groups with stops left ("1", "2", "FL"…): the driver can pick which to do first.
-  const groupsOnMap = sortShelfGroups(pendingOnMap.map((m) => shelfGroup(m.stop.shelfId)).filter((g): g is string => g !== null));
-  const groupCount = (g: string) => pendingOnMap.filter((m) => shelfGroup(m.stop.shelfId) === g).length;
-  const toggleGroup = (g: string) => {
-    const next = groupOrder.includes(g) ? groupOrder.filter((x) => x !== g) : [...groupOrder, g];
+  const groupLabel = (g: string) => (g === 'FL' ? 'FL' : `${g}…`);
+  // One SID group at a time ("" = all stops); applies right away, it's an explicit choice.
+  const selectGroup = (value: string) => {
+    const next = value ? value.split(',') : [];
     dispatch(groupOrderSet(next));
-    optimize(priorityFirst, settings.rightSide, next); // always applies: it's an explicit choice
+    optimize(priorityFirst, settings.rightSide, next);
   };
   const setRightSide = (mode: RightSideMode) => {
     dispatch(settingsChanged({ rightSide: mode }));
@@ -183,9 +182,7 @@ export function MapCard() {
       : null;
   const links = entry ? navigationLinks(entry.lat, entry.lng) : null;
   // The next stops (current first) in one Google Maps route, in this app's order.
-  // Only the shown stops when the map is filtered to SID groups.
-  const viewIndex = current ? mapView.sequence.findIndex((m) => m.stopNumber === current.stopNumber) : -1;
-  const ahead = viewIndex >= 0 ? mapView.sequence.slice(viewIndex) : [];
+  const ahead = index >= 0 ? pendingOnMap.slice(index) : [];
   const routeLink = ahead.length > 1 ? multiStopGoogleLink(ahead.map(drivePoint)) : null;
   const routeLinkCount = Math.min(ahead.length, GOOGLE_MAPS_MAX_STOPS);
   const measure = optimized?.metric === 'road' ? 'by road' : 'straight-line';
@@ -196,7 +193,9 @@ export function MapCard() {
         <div>
           <h2>Route map</h2>
           <span className="muted small">
-            {pendingOnMap.length} to go{model.unlocated > 0 && <span className="amber-text"> · {model.unlocated} not on map</span>}
+            {pendingOnMap.length} to go
+            {groupOrder.length > 0 && <> (SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} of {allPending.length})</>}
+            {model.unlocated > 0 && <span className="amber-text"> · {model.unlocated} not on map</span>}
           </span>
         </div>
         <button
@@ -211,7 +210,7 @@ export function MapCard() {
         <p className={`small ${location.status === 'locating' ? 'muted' : 'amber-text'}`}>{LOCATION_MESSAGE[location.status]}</p>
       )}
 
-      {pendingOnMap.length > 2 && (
+      {(pendingOnMap.length > 2 || groupsOnMap.length > 1) && (
         <div className="order-bar">
           <div className="segmented order-toggle" role="group" aria-label="Stop order">
             <button className={orderMode === 'groundcloud' ? 'on' : ''} onClick={() => dispatch(orderModeSet('groundcloud'))}>
@@ -237,39 +236,23 @@ export function MapCard() {
             </label>
           )}
           {groupsOnMap.length > 1 && (
-            <div className="group-picker" role="group" aria-label="SID groups to do first">
-              <span className="muted small">Start with SID:</span>
-              {groupsOnMap.map((g) => {
-                const rank = groupOrder.indexOf(g);
-                return (
-                  <button
-                    key={g}
-                    className={`chip${rank >= 0 ? ' on' : ''}`}
-                    aria-pressed={rank >= 0}
-                    disabled={optimizing}
-                    onClick={() => toggleGroup(g)}
-                  >
-                    {rank >= 0 && <span className="chip-rank">{rank + 1}</span>}
-                    {g === 'FL' ? 'FL' : `${g}…`} <span className="chip-count">{groupCount(g)}</span>
-                  </button>
-                );
-              })}
-              {groupOrder.length > 0 && (
-                <button className="link small" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
-                  Clear
-                </button>
-              )}
-              {groupOrder.length > 0 && (
-                <div className="segmented map-filter" role="group" aria-label="Stops on the map">
-                  <button className={!showAllOnMap ? 'on' : ''} onClick={() => setShowAllOnMap(false)}>
-                    Map: SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} ({mapView.sequence.length})
-                  </button>
-                  <button className={showAllOnMap ? 'on' : ''} onClick={() => setShowAllOnMap(true)}>
-                    All stops ({pendingOnMap.length})
-                  </button>
-                </div>
-              )}
-            </div>
+            <label className="group-picker">
+              <span className="muted small">Only SID</span>
+              <select
+                value={groupOrder.length === 1 ? groupOrder[0] : groupOrder.length > 1 ? groupOrder.join(',') : ''}
+                disabled={optimizing}
+                onChange={(e) => selectGroup(e.target.value)}
+              >
+                <option value="">All stops ({allPending.length})</option>
+                {/* A combination chosen in an earlier version stays shown until changed. */}
+                {groupOrder.length > 1 && <option value={groupOrder.join(',')}>{groupOrder.map(groupLabel).join(' + ')}</option>}
+                {groupsOnMap.map((g) => (
+                  <option key={g} value={g}>
+                    {groupLabel(g)} ({groupCount(g)})
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
       )}
@@ -277,7 +260,7 @@ export function MapCard() {
         <p className="muted small order-note">
           {(optimized.groupOrder?.length ?? 0) > 0 && (
             <>
-              SID <strong className="text">{optimized.groupOrder!.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(' → ')}</strong> first, then the rest.{' '}
+              Only SID <strong className="text">{optimized.groupOrder!.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(' + ')}</strong>.{' '}
             </>
           )}
           {(optimized.priorityCount ?? 0) > 0 ? (
@@ -355,7 +338,7 @@ export function MapCard() {
       </p>
 
       <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
-        <RouteMap model={mapView} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={viewRoadPath} />
+        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} />
       </Suspense>
 
       {current ? (
@@ -415,34 +398,50 @@ export function MapCard() {
               {sameSid.map((d) => `#${d.stopNumber} (${houseNumberOf(d.addressRaw) ?? d.addressRaw})`).join(', ')} — match the house number.
             </p>
           )}
-          <div className="row">
-            <a className="button primary" href={links!.apple} target="_blank" rel="noreferrer">
-              Navigate
-            </a>
-            <a className="button" href={links!.google} target="_blank" rel="noreferrer">
-              Google Maps
-            </a>
-            <button
-              className="button done-btn push-right"
-              onClick={() => dispatch(stopUpdated({ stopNumber: current.stopNumber, changes: { completed: true } }))}
-            >
-              Delivered
-            </button>
-          </div>
-          {routeLink && (
-            <a className="button ghost full-btn" href={routeLink} target="_blank" rel="noreferrer">
-              Next {routeLinkCount} stops in Google Maps
-              {ahead.length > routeLinkCount && <span className="muted"> · of {ahead.length}</span>}
-            </a>
-          )}
-          <div className="row stepper">
-            <button className="button ghost" disabled={index <= 0} onClick={() => go(-1)}>‹ Prev</button>
-            <span className="muted small">{index + 1} of {pendingOnMap.length}</span>
-            <button className="button ghost" disabled={index >= pendingOnMap.length - 1} onClick={() => go(1)}>Next ›</button>
+          {/* Pinned above the tab bar so every button sits at the same spot on screen, whatever the stop shows. */}
+          <div className="stop-dock">
+            <div className="row">
+              <a className="button primary" href={links!.apple} target="_blank" rel="noreferrer">
+                Navigate
+              </a>
+              <a className="button" href={links!.google} target="_blank" rel="noreferrer">
+                Google Maps
+              </a>
+              <button
+                className="button done-btn push-right"
+                onClick={() => dispatch(stopUpdated({ stopNumber: current.stopNumber, changes: { completed: true } }))}
+              >
+                Delivered
+              </button>
+            </div>
+            {routeLink ? (
+              <a className="button ghost full-btn" href={routeLink} target="_blank" rel="noreferrer">
+                Next {routeLinkCount} stops in Google Maps
+                {ahead.length > routeLinkCount && <span className="muted"> · of {ahead.length}</span>}
+              </a>
+            ) : (
+              <span className="button ghost full-btn disabled" aria-disabled>Last stop</span>
+            )}
+            <div className="row stepper">
+              <button className="button ghost" disabled={index <= 0} onClick={() => go(-1)}>‹ Prev</button>
+              <span className="muted small">{index + 1} of {pendingOnMap.length}</span>
+              <button className="button ghost" disabled={index >= pendingOnMap.length - 1} onClick={() => go(1)}>Next ›</button>
+            </div>
           </div>
         </div>
       ) : (
-        <p className="good small">All stops on the map are done.</p>
+        groupOrder.length > 0 && allPending.length > 0 ? (
+          <div className="group-done">
+            <p className="good small">
+              SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} done. Pick the next SID group above, or
+            </p>
+            <button className="button primary" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
+              Show the other {allPending.length} stops
+            </button>
+          </div>
+        ) : (
+          <p className="good small">All stops on the map are done.</p>
+        )
       )}
       {alerts.message && <p className="small amber-text alert-note">{alerts.message}</p>}
       <DriverSettingsPanel onVoiceEnabled={alerts.unlock} onRightSide={setRightSide} rightSideDisabled={optimizing} />

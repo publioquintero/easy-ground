@@ -110,22 +110,3 @@ export function multiStopGoogleLink(points: { lat: number; lng: number }[]): str
   const waypoints = stops.length > 0 ? `&waypoints=${encodeURIComponent(stops.join('|'))}` : '';
   return `https://www.google.com/maps/dir/?api=1&destination=${destination}${waypoints}&travelmode=driving`;
 }
-
-/**
- * The same map showing only some stops (e.g. the SID groups the driver chose to do first).
- * The current stop always stays, so the driver sees where they are in the route.
- */
-export function filterMapModel(model: MapModel, keep: (m: StopMarker) => boolean): MapModel {
-  const shown = (m: StopMarker) => m.stopNumber === model.current?.stopNumber || keep(m);
-  const sequence = model.sequence.filter(shown);
-  const from = model.current ? sequence.findIndex((m) => m.stopNumber === model.current!.stopNumber) : -1;
-  return {
-    ...model,
-    markers: model.markers.filter(shown),
-    sequence,
-    path: (from >= 0 ? sequence.slice(from) : []).map((m) => {
-      const p = drivePoint(m);
-      return [p.lat, p.lng];
-    }),
-  };
-}

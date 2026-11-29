@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { matchLabelToStops, stopFromLabel, type StopDraft } from '@easy-ground/core';
 import { useAppDispatch, useAppSelector } from '../store';
 import { useGeocodeMutation } from '../store/api';
-import { nextFreeStopNumber, optimizeRequested, stopAdded, stopsLocated, stopUpdated } from '../store/routeSlice';
+import { groupOrderSet, nextFreeStopNumber, optimizeRequested, stopAdded, stopsLocated, stopUpdated } from '../store/routeSlice';
 import { parseAddressLine } from './leftovers';
 
 /**
@@ -82,6 +82,8 @@ export function LeftoversCard({ onAdded }: { onAdded?: () => void } = {}) {
       setMessage({ tone: 'good', text: `${summary}. Route optimized.` });
     }
     // Reorder everything still pending (the new stops included) from where the driver is.
+    // New stops have no SID, so a SID-only view would hide them: show the whole route.
+    dispatch(groupOrderSet([]));
     dispatch(optimizeRequested());
     setText('');
   }
