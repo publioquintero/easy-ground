@@ -3,7 +3,7 @@ import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
-import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
+import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
 import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
@@ -154,7 +154,12 @@ export function MapCard() {
     businessCloseAt: settings.businessCloseAt ?? '16:00',
     pickupWindow: settings.pickupWindow ?? { from: '14:00', to: '17:00' },
   };
-  const nowDate = new Date();
+  // Plan from now during the work day; outside it, from the day's start (today or tomorrow),
+  // so a route checked at night still puts pickups in their afternoon window.
+  const dayEnd = [rules.businessCloseAt, rules.pickupWindow.to].sort().at(-1)!;
+  const planFrom = (now: Date) => planningStart(now, settings.routeStart ?? '08:30', dayEnd);
+  const nowDate = planFrom(new Date());
+  const planningAhead = nowDate.getTime() - Date.now() > 60_000;
   const closeAt = timeToday(rules.businessCloseAt, nowDate);
   const pickupsOnMap = pendingOnMap.filter((m) => m.stop.stopType === 'pickup');
   const legs = road.currentData?.legs_duration_s;
@@ -187,7 +192,7 @@ export function MapCard() {
     } catch {
       distance = undefined;
     }
-    const result = computeOptimizedOrder(target, from, withPriority, distance, rightSide, { ...timing, now: new Date() }, groups);
+    const result = computeOptimizedOrder(target, from, withPriority, distance, rightSide, { ...timing, now: planFrom(new Date()) }, groups);
     if (result) dispatch(routeOptimized(result));
   };
   optimizeRef.current = () => void optimize();
@@ -262,7 +267,7 @@ export function MapCard() {
   // Progress of the whole route and when it should end (road time + time at each stop).
   const doneCount = drafts.filter((d) => d.completed).length;
   const finishAt = road.currentData
-    ? Date.now() + (road.currentData.duration_s + pendingOnMap.length * (settings.stopMinutes ?? 2) * 60) * 1000
+    ? nowDate.getTime() + (road.currentData.duration_s + pendingOnMap.length * (settings.stopMinutes ?? 2) * 60) * 1000
     : null;
   const onHandleDown = (e: PointerEvent) => {
     drag.current = { y: e.clientY, moved: false };
@@ -549,6 +554,12 @@ export function MapCard() {
           </span>
           {timeCheck && timeCheck.late.length > 0 && <span className="amber-text"> · {timeCheck.late.length} outside their time</span>}
         </summary>
+        {planningAhead && (
+          <p className="muted small order-note">
+            Outside work hours: times are planned from <strong className="text">{formatClock(nowDate.getTime())}</strong>
+            {nowDate.getDate() !== new Date().getDate() ? ' tomorrow' : ''} (route start, in Driving settings).
+          </p>
+        )}
       {optimized && (
         <p className="muted small order-note">
           {(optimized.groupOrder?.length ?? 0) > 0 && (

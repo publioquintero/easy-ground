@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLOSE_MARGIN_MS, insertTimedStops, PLANNING_SPEED_MPS, simulateRoute, timeLimits, timeToday, type WindowedPoint } from './schedule';
+import { CLOSE_MARGIN_MS, insertTimedStops, planningStart, PLANNING_SPEED_MPS, simulateRoute, timeLimits, timeToday, type WindowedPoint } from './schedule';
 
 const now = new Date(2026, 10, 26, 9, 0);
 const at = (hhmm: string) => timeToday(hhmm, now)!;
@@ -67,5 +67,25 @@ describe('insertTimedStops', () => {
       start, startMs, stopMinutes: 10, distance,
     });
     expect(order).toEqual([1, 2, 9, 3]);
+  });
+});
+
+describe('planningStart', () => {
+  const at = (h: number, m = 0, day = 2) => new Date(2026, 11, day, h, m);
+
+  it('is now during the work day', () => {
+    expect(planningStart(at(10, 15), '08:30', '17:00')).toEqual(at(10, 15));
+  });
+
+  it('is the start time today before the day starts', () => {
+    expect(planningStart(at(4, 43), '08:30', '17:00')).toEqual(at(8, 30));
+  });
+
+  it('is the start time tomorrow after the day is over', () => {
+    expect(planningStart(at(21, 0), '08:30', '17:00')).toEqual(at(8, 30, 3));
+  });
+
+  it('falls back to now when the start time is not a time', () => {
+    expect(planningStart(at(21, 0), '', '17:00')).toEqual(at(21, 0));
   });
 });

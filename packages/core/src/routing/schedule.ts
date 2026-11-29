@@ -141,3 +141,22 @@ export function insertTimedStops(
   }
   return seq.map((p) => p.id);
 }
+
+/**
+ * When the planned route starts. During the work day that's now. Before the day starts
+ * (`routeStart`), it's the start time today; after the day is over (`dayEnd`, the latest
+ * time window), it's the start time tomorrow — so a route planned the night before gets
+ * pickups in their afternoon window instead of "already late, do them first".
+ */
+export function planningStart(now: Date, routeStart: string, dayEnd: string): Date {
+  const start = timeToday(routeStart, now);
+  const end = timeToday(dayEnd, now);
+  if (start === null) return now;
+  if (now.getTime() < start) return new Date(start);
+  if (end !== null && now.getTime() >= end) {
+    const tomorrow = new Date(start);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return tomorrow;
+  }
+  return now;
+}

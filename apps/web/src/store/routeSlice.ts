@@ -46,6 +46,8 @@ export interface DriverSettings {
   stopMinutes: number;
   /** When pickups can be made, unless a pickup has its own window. */
   pickupWindow: TimeWindow;
+  /** When the work day starts, "HH:MM": routes planned outside work hours are timed from it. */
+  routeStart: string;
   /** Screen colors: auto (light while the sun is up), dark, or light (high contrast for sun). */
   theme: 'auto' | 'dark' | 'light';
 }
@@ -57,6 +59,7 @@ export const defaultSettings: DriverSettings = {
   businessCloseAt: '16:00',
   stopMinutes: 2,
   pickupWindow: { from: '14:00', to: '17:00' },
+  routeStart: '08:30',
   theme: 'auto',
 };
 

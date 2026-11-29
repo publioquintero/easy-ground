@@ -70,6 +70,15 @@ export function DriverSettingsPanel({
         />
       </label>
       <label className="field driveway-field">
+        <span>Route starts at</span>
+        <input
+          type="time"
+          value={settings.routeStart ?? '08:30'}
+          onChange={(e) => e.target.value && dispatch(settingsChanged({ routeStart: e.target.value }))}
+        />
+      </label>
+      <p className="muted small">Before this time or after the day's last window, times are planned from it (so pickups stay in the afternoon).</p>
+      <label className="field driveway-field">
         <span>Businesses close at</span>
         <input
           type="time"
