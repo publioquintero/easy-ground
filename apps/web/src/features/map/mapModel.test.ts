@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
-import { buildMapModel, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, filterMapModel, multiStopGoogleLink, navigationLinks } from './mapModel';
 
 const stop = (n: number, completed = false): StopDraft => ({
   stopNumber: n, stopType: 'delivery', shelfId: null, packageCount: 1, customerName: null,
@@ -101,5 +101,15 @@ describe('multiStopGoogleLink', () => {
     expect(url.split('|')).toHaveLength(9);
     expect(multiStopGoogleLink([{ lat: 1, lng: 1 }])).not.toContain('waypoints');
     expect(multiStopGoogleLink([])).toBeNull();
+  });
+});
+
+describe('filterMapModel', () => {
+  it('keeps the chosen stops and the current one, and draws the line through them only', () => {
+    const drafts = [stop(1), stop(2), stop(3), stop(4)];
+    const located = { 1: geo(1), 2: geo(2), 3: geo(3), 4: geo(4) };
+    const m = filterMapModel(buildMapModel(drafts, located, 1), (x) => x.stopNumber % 2 === 0);
+    expect(m.markers.map((x) => x.stopNumber)).toEqual([1, 2, 4]);
+    expect(m.path).toEqual([[40.01, -90], [40.02, -90], [40.04, -90]]);
   });
 });

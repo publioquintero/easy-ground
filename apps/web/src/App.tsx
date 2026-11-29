@@ -70,6 +70,7 @@ export default function App() {
       {shown === 'setup' && (
         <>
           <ImportPanel />
+          {!hasRoute && <LeftoversCard onAdded={() => setTab('route')} />}
           <LocateCard />
         </>
       )}

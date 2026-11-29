@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopUpdated } from '../../store/routeSlice';
 import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, filterMapModel, GOOGLE_MAPS_MAX_STOPS, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize';
@@ -64,6 +64,25 @@ export function MapCard() {
   const road = useRoadPathQuery(roadPoints.length >= 2 ? { points: roadPoints } : skipToken);
   // currentData: only the result for these exact points (data would show the previous route while loading).
   const roadPath = road.currentData?.path ?? null;
+
+  // With SID groups chosen, the map shows only those stops (unless the driver asks for all).
+  const [showAllOnMap, setShowAllOnMap] = useState(false);
+  const filtering = groupOrder.length > 0 && !showAllOnMap;
+  const mapView = useMemo(
+    () => (filtering ? filterMapModel(model, (m) => groupOrder.includes(shelfGroup(m.stop.shelfId) ?? '')) : model),
+    [filtering, model, groupOrder],
+  );
+  // Road geometry for just the shown stops, so the line doesn't run to hidden ones.
+  const viewRoadPoints = useMemo(
+    () =>
+      mapView.sequence.map((m) => {
+        const p = drivePoint(m);
+        return { lat: Number(p.lat.toFixed(5)), lng: Number(p.lng.toFixed(5)) };
+      }),
+    [mapView.sequence],
+  );
+  const viewRoad = useRoadPathQuery(filtering && viewRoadPoints.length >= 2 ? { points: viewRoadPoints } : skipToken);
+  const viewRoadPath = filtering ? (viewRoad.currentData?.path ?? null) : roadPath;
 
   // Another card (leftover packages) asks for a fresh optimization once its stops are on the map.
   const optimizeRef = useRef<() => void>(() => {});
@@ -164,7 +183,9 @@ export function MapCard() {
       : null;
   const links = entry ? navigationLinks(entry.lat, entry.lng) : null;
   // The next stops (current first) in one Google Maps route, in this app's order.
-  const ahead = index >= 0 ? pendingOnMap.slice(index) : [];
+  // Only the shown stops when the map is filtered to SID groups.
+  const viewIndex = current ? mapView.sequence.findIndex((m) => m.stopNumber === current.stopNumber) : -1;
+  const ahead = viewIndex >= 0 ? mapView.sequence.slice(viewIndex) : [];
   const routeLink = ahead.length > 1 ? multiStopGoogleLink(ahead.map(drivePoint)) : null;
   const routeLinkCount = Math.min(ahead.length, GOOGLE_MAPS_MAX_STOPS);
   const measure = optimized?.metric === 'road' ? 'by road' : 'straight-line';
@@ -237,6 +258,16 @@ export function MapCard() {
                 <button className="link small" onClick={() => { dispatch(groupOrderSet([])); optimize(priorityFirst, settings.rightSide, []); }}>
                   Clear
                 </button>
+              )}
+              {groupOrder.length > 0 && (
+                <div className="segmented map-filter" role="group" aria-label="Stops on the map">
+                  <button className={!showAllOnMap ? 'on' : ''} onClick={() => setShowAllOnMap(false)}>
+                    Map: SID {groupOrder.map((g) => (g === 'FL' ? 'FL' : `${g}…`)).join(', ')} ({mapView.sequence.length})
+                  </button>
+                  <button className={showAllOnMap ? 'on' : ''} onClick={() => setShowAllOnMap(true)}>
+                    All stops ({pendingOnMap.length})
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -324,7 +355,7 @@ export function MapCard() {
       </p>
 
       <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
-        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} />
+        <RouteMap model={mapView} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={viewRoadPath} />
       </Suspense>
 
       {current ? (

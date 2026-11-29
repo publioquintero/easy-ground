@@ -10,7 +10,7 @@ import { parseAddressLine } from './leftovers';
  * line), and they go on the map and into an optimized order, ready to open in Google Maps.
  * An address that is already a stop is reopened instead of added twice.
  */
-export function LeftoversCard() {
+export function LeftoversCard({ onAdded }: { onAdded?: () => void } = {}) {
   const dispatch = useAppDispatch();
   const { drafts, area, geo } = useAppSelector((s) => s.route);
   const [geocode, { isLoading }] = useGeocodeMutation();
@@ -18,7 +18,9 @@ export function LeftoversCard() {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<{ tone: 'good' | 'amber-text'; text: string } | null>(null);
 
-  if (drafts.length === 0) return null;
+  // No manifest: the typed addresses are the route.
+  const newRoute = drafts.length === 0;
+  const source: StopDraft['source'] = newRoute ? 'manual' : 'leftover';
 
   const lines = text.split('\n').map(parseAddressLine).filter((l) => l !== null);
 
@@ -42,7 +44,7 @@ export function LeftoversCard() {
         } else already += 1;
         continue;
       }
-      const draft: StopDraft = { ...stopFromLabel(label, next++), source: 'leftover' };
+      const draft: StopDraft = { ...stopFromLabel(label, next++), source };
       dispatch(stopAdded(draft));
       added.push(draft);
     }
@@ -54,10 +56,11 @@ export function LeftoversCard() {
     ].filter(Boolean);
     const summary = parts.join(' · ');
 
+    if (added.length > 0) onAdded?.();
     const toLocate = [...added, ...relocate].filter((d) => area || d.zip);
     const complete = toLocate.length === added.length + relocate.length;
     if (!complete) {
-      setMessage({ tone: 'amber-text', text: `${summary}. Set the route area (Setup) to put them on the map.` });
+      setMessage({ tone: 'amber-text', text: `${summary}. Set the route area to put them on the map.` });
     }
     if (toLocate.length > 0) {
       const where = area ?? { zip: toLocate.find((d) => d.zip)!.zip! };
@@ -87,14 +90,18 @@ export function LeftoversCard() {
     <section className="card">
       <div className="card-head">
         <div>
-          <h2>Leftover packages</h2>
-          <p className="muted small">Boxes still on the truck? Add their addresses and get an optimized route.</p>
+          <h2>{newRoute ? 'Type addresses' : 'Leftover packages'}</h2>
+          <p className="muted small">
+            {newRoute
+              ? 'No manifest? Paste or type the addresses and get an optimized route.'
+              : 'Boxes still on the truck? Add their addresses and get an optimized route.'}
+          </p>
         </div>
-        {!open && (
+        {!open && !newRoute && (
           <button className="button small-btn" onClick={() => setOpen(true)}>Add addresses</button>
         )}
       </div>
-      {open && (
+      {(open || newRoute) && (
         <>
           <label className="field" style={{ marginTop: 12 }}>
             <span>One address per line</span>
@@ -109,7 +116,7 @@ export function LeftoversCard() {
             <button className="button primary" disabled={lines.length === 0 || isLoading} onClick={() => void addAll()}>
               {isLoading ? 'Locating…' : `Add ${lines.length || ''} & optimize`}
             </button>
-            <button className="button ghost" onClick={() => { setOpen(false); setText(''); }}>Close</button>
+            {!newRoute && <button className="button ghost" onClick={() => { setOpen(false); setText(''); }}>Close</button>}
           </div>
         </>
       )}
