@@ -8,6 +8,7 @@ from app.geocoding.providers import (
     CensusGeocoder,
     GoogleGeocoder,
     normalize_address,
+    business_from_metadata,
     pick_entry_point,
 )
 from app.geocoding.service import cache_key, geocode_batch
@@ -206,6 +207,8 @@ async def test_google_adds_the_driving_entry_point_from_geocoding_v4():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             return httpx.Response(200, json=GOOGLE_V3_OK)
+        if request.url.host == "addressvalidation.googleapis.com":
+            return httpx.Response(200, json={"result": {}})
         seen["mask"] = request.headers["X-Goog-FieldMask"]
         seen["key"] = request.headers["X-Goog-Api-Key"]
         return httpx.Response(200, json={"destinations": [{"navigationPoints": [
@@ -235,3 +238,40 @@ async def test_google_without_entry_point_still_geocodes():
 def test_entry_point_far_from_the_house_is_ignored():
     far = [{"navigationPoints": [{"location": {"latitude": 45.02, "longitude": -93.0}, "travelModes": ["DRIVE"]}]}]
     assert pick_entry_point(far, 45.0, -93.0) is None
+
+
+@pytest.mark.anyio
+async def test_google_marks_businesses_from_address_validation():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=GOOGLE_V3_OK)
+        if request.url.host == "addressvalidation.googleapis.com":
+            seen["body"] = request.content
+            seen["key"] = request.headers["X-Goog-Api-Key"]
+            return httpx.Response(200, json={"result": {"metadata": {"business": True}}})
+        return httpx.Response(200, json={"destinations": []})
+
+    async with mock_client(handler) as client:
+        r = await GoogleGeocoder("k").geocode(client, "4", "4820 OLD RANCH RD", AREA)
+    assert r.business is True
+    assert seen["key"] == "k" and b'"regionCode":"US"' in seen["body"].replace(b" ", b"")
+
+
+@pytest.mark.anyio
+async def test_google_business_is_unknown_when_address_validation_fails():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=GOOGLE_V3_OK)
+        return httpx.Response(403, json={"error": {"message": "API not enabled"}})
+
+    async with mock_client(handler) as client:
+        r = await GoogleGeocoder("k").geocode(client, "4", "4820 OLD RANCH RD", AREA)
+    assert (r.status, r.business) == ("ok", None)
+
+
+def test_business_from_metadata():
+    assert business_from_metadata({"business": True, "residential": True}) is True
+    assert business_from_metadata({"residential": True}) is False
+    assert business_from_metadata({}) is None

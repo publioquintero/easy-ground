@@ -244,7 +244,15 @@ const routeSlice = createSlice({
     },
 
     stopsLocated(state, action: PayloadAction<GeoResult[]>) {
-      for (const result of action.payload) state.geo[Number(result.id)] = result;
+      for (const result of action.payload) {
+        state.geo[Number(result.id)] = result;
+        // A verified answer replaces the name-based guess, but never what the driver set.
+        const stop = state.drafts.find((d) => d.stopNumber === Number(result.id));
+        if (stop && typeof result.business === 'boolean' && stop.businessSource !== 'driver') {
+          stop.business = result.business;
+          stop.businessSource = 'verified';
+        }
+      }
       // A stop added from a package label slots into the optimized order where it costs
       // the least, instead of waiting at the end for a full re-optimize.
       const order = state.optimized?.order;

@@ -79,6 +79,15 @@ describe('route slice — geocoding', () => {
   });
   const located = reducer(loaded, stopsLocated([geo(1), geo(2, 'review'), geo(3)]));
 
+  it('uses the verified business flag, but never over the driver\'s choice', () => {
+    const s = reducer(loaded, stopsLocated([{ ...geo(1), business: true }, { ...geo(2), business: null }]));
+    expect(s.drafts[0]).toMatchObject({ business: true, businessSource: 'verified' });
+    expect(s.drafts[1].businessSource).toBeUndefined();
+    const flipped = reducer(s, stopUpdated({ stopNumber: 1, changes: { business: false, businessSource: 'driver' } }));
+    const again = reducer(flipped, stopsLocated([{ ...geo(1), business: true }]));
+    expect(again.drafts[0]).toMatchObject({ business: false, businessSource: 'driver' });
+  });
+
   it('keeps a location when only non-address fields change', () => {
     const s = reducer(located, stopUpdated({ stopNumber: 1, changes: { packageCount: 4 } }));
     expect(s.geo[1]).toBeDefined();

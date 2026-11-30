@@ -1,5 +1,6 @@
 """Geocoding providers. Each one turns one address + route area into a GeocodeResult."""
 
+import asyncio
 import math
 import re
 from typing import ClassVar, Protocol
@@ -35,6 +36,7 @@ class GoogleGeocoder:
     name = "google"
     URL = "https://maps.googleapis.com/maps/api/geocode/json"
     DESTINATIONS_URL = "https://geocode.googleapis.com/v4/geocode/destinations"
+    VALIDATION_URL = "https://addressvalidation.googleapis.com/v1:validateAddress"
     _ACCURACY: ClassVar[dict[str, str]] = {"ROOFTOP": "rooftop", "RANGE_INTERPOLATED": "interpolated"}
 
     def __init__(self, api_key: str) -> None:
@@ -69,7 +71,10 @@ class GoogleGeocoder:
         parts = {t: c for c in best.get("address_components", []) for t in c.get("types", [])}
         trusted = accuracy != "approximate" and not best.get("partial_match") and not is_truncated(address)
         lat, lng = geometry["location"]["lat"], geometry["location"]["lng"]
-        entry = await self._entry_point(client, best.get("formatted_address"), lat, lng)
+        entry, business = await asyncio.gather(
+            self._entry_point(client, best.get("formatted_address"), lat, lng),
+            self._is_business(client, best.get("formatted_address")),
+        )
         return GeocodeResult(
             id=item_id,
             status="ok" if trusted else "review",
@@ -82,9 +87,26 @@ class GoogleGeocoder:
             city=parts.get("locality", {}).get("long_name"),
             state=parts.get("administrative_area_level_1", {}).get("short_name"),
             zip=parts.get("postal_code", {}).get("long_name"),
+            business=business,
             provider=self.name,
         )
 
+    async def _is_business(self, client: httpx.AsyncClient, formatted: str | None) -> bool | None:
+        """Whether the address is a business, from Address Validation's USPS-based metadata.
+        Best-effort: when it fails (API not enabled, quota) the app keeps its own guess."""
+        if not formatted:
+            return None
+        try:
+            response = await client.post(
+                self.VALIDATION_URL,
+                json={"address": {"regionCode": "US", "addressLines": [formatted]}},
+                headers={"X-Goog-Api-Key": self._key},
+            )
+            response.raise_for_status()
+            metadata = response.json().get("result", {}).get("metadata") or {}
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        return business_from_metadata(metadata)
 
     async def _entry_point(
         self, client: httpx.AsyncClient, formatted: str | None, lat: float, lng: float
@@ -105,6 +127,15 @@ class GoogleGeocoder:
         except (httpx.HTTPError, ValueError):
             return None
         return pick_entry_point(destinations, lat, lng)
+
+
+def business_from_metadata(metadata: dict) -> bool | None:
+    """Mixed-use addresses (both flags) count as businesses: they keep business hours."""
+    if metadata.get("business") is True:
+        return True
+    if metadata.get("residential") is True:
+        return False
+    return None
 
 
 # A navigation point farther than this from the house is some other place (wrong match).

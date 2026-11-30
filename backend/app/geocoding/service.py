@@ -21,8 +21,8 @@ MAX_CONCURRENCY = 5
 def cache_key(provider: str, address: str, area_key: str) -> str:
     # Hash so customer addresses aren't readable as plain Redis keys.
     digest = hashlib.sha256(f"{normalize_address(address)}|{area_key}".encode()).hexdigest()[:32]
-    # v2: results carry the entry point (v1 entries had none and would never get one).
-    return f"geocode:v2:{provider}:{digest}"
+    # v3: results carry the business flag (v2 entries had none and would never get one).
+    return f"geocode:v3:{provider}:{digest}"
 
 
 async def geocode_batch(

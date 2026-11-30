@@ -59,6 +59,8 @@ class GeocodeResult(BaseModel):
     # With the house point it gives the driveway length and which side of the street it is on.
     entry_lat: float | None = None
     entry_lng: float | None = None
+    # Google Address Validation (USPS data): True business, False residential, None unknown.
+    business: bool | None = None
     provider: str
     cached: bool = False
 

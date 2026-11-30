@@ -64,6 +64,8 @@ export function StopEditor({ stop, flags, takenNumbers, isNew, onSave, onCancel,
       addressLine2: clean(form.addressLine2),
       completed: form.completed,
       business: form.business,
+      // A driver's choice wins over the address check from then on.
+      ...(form.business !== (stop.business ?? false) ? { businessSource: 'driver' as const } : {}),
       // Only a window different from the default is kept, so changing the default applies to the rest.
       pickupWindow:
         form.stopType === 'pickup' && (form.windowFrom !== defaultWindow.from || form.windowTo !== defaultWindow.to)

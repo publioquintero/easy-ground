@@ -26,6 +26,8 @@ export interface StopDraft {
   completed: boolean;
   /** Commercial stop (delivered first). Guessed on import, editable by the driver. */
   business?: boolean;
+  /** Who set `business`: the address check ('verified') or the driver ('driver'). Absent = guessed. */
+  businessSource?: 'verified' | 'driver';
   /** Where the stop came from. Absent means the manifest (or typed by hand before labels existed). */
   source?: StopSource;
   /** City/state/ZIP when known for this stop (a package label has them; the manifest doesn't). */

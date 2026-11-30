@@ -238,7 +238,11 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
                     {geo[d.stopNumber]?.formatted && geo[d.stopNumber].status !== 'ok' && (
                       <span className="match">→ {geo[d.stopNumber].formatted}</span>
                     )}
-                    {d.business && <span className="tag business">Business</span>}
+                    {d.business && (
+                      <span className="tag business" title={d.businessSource === 'verified' ? 'Verified by address' : undefined}>
+                        Business{d.businessSource === 'verified' ? ' ✓' : ''}
+                      </span>
+                    )}
                     {d.stopType === 'pickup' && (
                       <span className="tag pickup">Pickup {formatWindow(d.pickupWindow ?? settings.pickupWindow)}</span>
                     )}

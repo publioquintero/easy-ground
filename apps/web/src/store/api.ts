@@ -28,6 +28,8 @@ export interface GeoResult {
   /** Where the truck stops for this address (on the road). Google only. */
   entry_lat?: number | null;
   entry_lng?: number | null;
+  /** From Google Address Validation: true business, false residential, null unknown. */
+  business?: boolean | null;
   provider: string;
   cached: boolean;
 }
