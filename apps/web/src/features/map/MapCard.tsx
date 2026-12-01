@@ -40,6 +40,9 @@ const KINDS: { kind: StopKindFilter; label: string; note: string }[] = [
 ];
 const isKind = (d: Parameters<typeof isPriorityStop>[0], kind: StopKindFilter) =>
   kind === 'pickup' ? d.stopType === 'pickup' : isPriorityStop(d);
+/** A stop in one of the chosen SID groups; businesses never count, they have their own filter. */
+const inSidGroup = (d: Parameters<typeof isPriorityStop>[0] & { shelfId?: string | null }, groups: string[]) =>
+  !isPriorityStop(d) && groups.includes(shelfGroup(d.shelfId) ?? '');
 /** Filter values for a kind ("kind:pickup"), apart from SID groups ("1", "FL"). */
 const KIND_PREFIX = 'kind:';
 
@@ -103,9 +106,10 @@ export function MapCard() {
   }, [topEl, sheetEl]);
   const [fetchMatrix, matrix] = useLazyRoadMatrixQuery();
   // With SID groups (or businesses only) chosen, the route is only those stops: map, order, Prev/Next, links.
+  // A SID group leaves businesses out: they have their own filter and are done separately.
   const modelFor = (groups: string[], kind: StopKindFilter | null) =>
     buildMapModel(
-      drafts.filter((d) => (groups.length === 0 || groups.includes(shelfGroup(d.shelfId) ?? '')) && (!kind || isKind(d, kind))),
+      drafts.filter((d) => (groups.length === 0 || inSidGroup(d, groups)) && (!kind || isKind(d, kind))),
       geo,
       currentStopNumber,
       order,
@@ -143,10 +147,10 @@ export function MapCard() {
   const allPending = drafts.filter((d) => !d.completed);
   // Chosen groups stay listed when finished, so they can be unselected.
   const groupsOnMap = sortShelfGroups([
-    ...allPending.map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null),
+    ...allPending.filter((d) => !isPriorityStop(d)).map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null),
     ...groupOrder,
   ]);
-  const groupCount = (g: string) => allPending.filter((d) => shelfGroup(d.shelfId) === g).length;
+  const groupCount = (g: string) => allPending.filter((d) => inSidGroup(d, [g])).length;
   const kindCount = (kind: StopKindFilter) => allPending.filter((d) => isKind(d, kind)).length;
   const kindsOnMap = KINDS.filter((k) => kindCount(k.kind) > 0 || stopKind === k.kind);
 
