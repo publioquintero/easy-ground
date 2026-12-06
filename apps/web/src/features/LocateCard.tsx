@@ -26,6 +26,9 @@ export function LocateCard() {
   const effectiveArea: RouteArea | null = area ?? (ownZips && commonZip ? { zip: commonZip } : null);
   const editingArea = !effectiveArea || changingArea;
   const toLocate = pending.filter((d) => !geo[d.stopNumber] || geo[d.stopNumber].status === 'error');
+  // Found only roughly or not at all: the server may do better now (neighbouring towns,
+  // building-center points). Ones the driver confirmed are "ok" and stay as they are.
+  const toRecheck = pending.filter((d) => geo[d.stopNumber]?.status === 'review' || geo[d.stopNumber]?.status === 'not_found');
   const counts = pending.reduce(
     (acc, d) => {
       const status = geo[d.stopNumber]?.status;
@@ -48,11 +51,16 @@ export function LocateCard() {
     setChangingArea(false);
   }
 
-  async function locate() {
-    if (!effectiveArea || toLocate.length === 0) return;
+  async function locate(stops = toLocate) {
+    if (!effectiveArea || stops.length === 0) return;
+    // The middle of the stops already on the map: lets the server look in nearby towns.
+    const found = Object.values(geo).filter((g) => g.status === 'ok' && g.lat !== null && g.lng !== null);
+    const centre = found.length
+      ? { lat: found.reduce((s, g) => s + g.lat!, 0) / found.length, lng: found.reduce((s, g) => s + g.lng!, 0) / found.length }
+      : {};
     const response = await geocode({
-      area: effectiveArea,
-      addresses: toLocate.map((d) => ({ id: String(d.stopNumber), address: d.addressRaw, ...(d.zip ? { zip: d.zip } : {}) })),
+      area: { ...effectiveArea, ...centre },
+      addresses: stops.map((d) => ({ id: String(d.stopNumber), address: d.addressRaw, ...(d.zip ? { zip: d.zip } : {}) })),
     });
     if ('data' in response && response.data) dispatch(stopsLocated(response.data.results));
   }
@@ -115,13 +123,18 @@ export function LocateCard() {
           )}
 
           <div className="row">
-            <button className="button primary" disabled={isLoading || toLocate.length === 0} onClick={locate}>
+            <button className="button primary" disabled={isLoading || toLocate.length === 0} onClick={() => void locate()}>
               {isLoading
                 ? `Locating ${toLocate.length} stops…`
                 : toLocate.length > 0
                   ? `Locate ${toLocate.length} stop${toLocate.length === 1 ? '' : 's'}`
                   : 'All stops located'}
             </button>
+            {toRecheck.length > 0 && toLocate.length === 0 && (
+              <button className="button amber-btn" disabled={isLoading} onClick={() => void locate(toRecheck)}>
+                Re-check {toRecheck.length} stop{toRecheck.length === 1 ? '' : 's'}
+              </button>
+            )}
           </div>
           {error && <p className="bad small">Could not reach the server to locate stops.</p>}
         </>

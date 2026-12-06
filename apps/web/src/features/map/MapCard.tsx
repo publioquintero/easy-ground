@@ -56,7 +56,7 @@ const RouteMap = lazy(() => import('./RouteMap'));
  * on top (stops left, SID group, my location) and a sheet at the bottom with the current
  * stop and its buttons; pull the sheet up for the order, route notes and settings.
  */
-export function MapCard() {
+export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?: number | null; onNavigateStarted?: () => void } = {}) {
   const dispatch = useAppDispatch();
   const { drafts, geo, currentStopNumber, orderMode, optimized, priorityFirst, groupOrder, stopKind, optimizeRequest, settings } = useAppSelector((s) => s.route);
   const order = orderMode === 'optimized' ? optimized?.order : null;
@@ -123,6 +123,19 @@ export function MapCard() {
   const model = useMemo(() => modelFor(groupOrder, stopKind), [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM, groupOrder, stopKind]);
   const alerts = useDrivewayAlerts(me, model, settings.voiceAlerts);
   const businessNames = useBusinessNames(model);
+  // Asked to drive to a stop (from the Stops list): show the whole route if a SID group or
+  // kind filter hides it, then navigate to it.
+  useEffect(() => {
+    if (navigateTo === null) return;
+    if (!model.sequence.some((m) => m.stopNumber === navigateTo)) {
+      dispatch(groupOrderSet([]));
+      dispatch(stopKindSet(null));
+    }
+    if (location.status !== 'on') location.start();
+    setNavigating(true);
+    onNavigateStarted?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigateTo]);
   // Nothing left to drive to: navigation ends.
   const hasCurrent = model.current !== null;
   useEffect(() => {

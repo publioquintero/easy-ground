@@ -28,6 +28,32 @@ class Geocoder(Protocol):
 
 
 _STREET_LEVEL = {"street_address", "premise", "subpremise", "route", "intersection", "establishment", "point_of_interest"}
+# A result that is this very address (not just its street).
+_ADDRESS_LEVEL = {"street_address", "premise", "subpremise"}
+
+
+def house_number(address: str) -> str | None:
+    """Leading house number: "1040 N 950 W" → "1040"."""
+    m = re.match(r"\s*(\d+[A-Z]?)\b", address.upper())
+    return m.group(1) if m else None
+
+
+def exact_building_match(address: str, result: dict) -> bool:
+    """Google found this exact address but put its point at the building's center
+    (GEOMETRIC_CENTER, common for commercial buildings): the point is as good as a rooftop."""
+    if result.get("geometry", {}).get("location_type") != "GEOMETRIC_CENTER" or result.get("partial_match"):
+        return False
+    if not _ADDRESS_LEVEL & set(result.get("types", [])):
+        return False
+    number = next(
+        (c.get("long_name") for c in result.get("address_components", []) if "street_number" in c.get("types", [])), None
+    )
+    wanted = house_number(address)
+    return wanted is not None and number is not None and number.upper() == wanted
+
+
+# Towns around a route rarely change: kept for the life of the process.
+_TOWNS: dict[tuple[float, float, float], list[str]] = {}
 
 
 class GoogleGeocoder:
@@ -37,6 +63,7 @@ class GoogleGeocoder:
     URL = "https://maps.googleapis.com/maps/api/geocode/json"
     DESTINATIONS_URL = "https://geocode.googleapis.com/v4/geocode/destinations"
     VALIDATION_URL = "https://addressvalidation.googleapis.com/v1:validateAddress"
+    NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
     _ACCURACY: ClassVar[dict[str, str]] = {"ROOFTOP": "rooftop", "RANGE_INTERPOLATED": "interpolated"}
 
     def __init__(self, api_key: str) -> None:
@@ -69,7 +96,8 @@ class GoogleGeocoder:
         geometry = best["geometry"]
         accuracy = self._ACCURACY.get(geometry.get("location_type", ""), "approximate")
         parts = {t: c for c in best.get("address_components", []) for t in c.get("types", [])}
-        trusted = accuracy != "approximate" and not best.get("partial_match") and not is_truncated(address)
+        precise = accuracy != "approximate" or exact_building_match(address, best)
+        trusted = precise and not best.get("partial_match") and not is_truncated(address)
         lat, lng = geometry["location"]["lat"], geometry["location"]["lng"]
         entry, business = await asyncio.gather(
             self._entry_point(client, best.get("formatted_address"), lat, lng),
@@ -90,6 +118,34 @@ class GoogleGeocoder:
             business=business,
             provider=self.name,
         )
+
+    async def nearby_towns(self, client: httpx.AsyncClient, lat: float, lng: float, radius_m: float) -> list[str]:
+        """Towns around a point, nearest first (Places Nearby Search). Empty when Places is off."""
+        key = (round(lat, 2), round(lng, 2), radius_m)
+        if key in _TOWNS:
+            return _TOWNS[key]
+        try:
+            response = await client.post(
+                self.NEARBY_URL,
+                json={
+                    "includedTypes": ["locality"],
+                    "maxResultCount": 20,
+                    "rankPreference": "DISTANCE",
+                    "locationRestriction": {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": radius_m}},
+                },
+                headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": "places.displayName"},
+            )
+        except httpx.HTTPError:
+            return []
+        if response.status_code != 200:
+            return []
+        towns: list[str] = []
+        for place in response.json().get("places", []):
+            name = (place.get("displayName") or {}).get("text")
+            if name and name not in towns:
+                towns.append(name)
+        _TOWNS[key] = towns
+        return towns
 
     async def _is_business(self, client: httpx.AsyncClient, formatted: str | None) -> bool | None:
         """Whether the address is a business, from Address Validation's USPS-based metadata.

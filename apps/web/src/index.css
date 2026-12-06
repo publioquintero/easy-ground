@@ -414,3 +414,9 @@ a.button { text-decoration: none; }
 .business-name { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 4px; padding: 3px 10px; border-radius: 8px;
   font-weight: 800; font-size: 1rem; background: color-mix(in srgb, #8a5cf6 18%, var(--surface-2)); color: var(--text); }
 .nav-business { font-weight: 800; font-size: 0.95rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Stops list: a navigate button beside each pending stop on the map. */
+.stop-row { display: flex; align-items: center; gap: 4px; }
+.stop-row > .stop { flex: 1; min-width: 0; }
+.stop-nav { flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px; margin-right: 4px; border-radius: 10px;
+  color: #fff; background: var(--blue); border: 0; cursor: pointer; }
+.stop-nav:active { transform: scale(0.96); }

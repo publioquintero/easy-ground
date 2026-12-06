@@ -5,7 +5,8 @@ import { LeftoversCard } from './features/LeftoversCard';
 import { LocateCard } from './features/LocateCard';
 import { MapCard } from './features/map/MapCard';
 import { StopReviewList } from './features/StopReviewList';
-import { useAppSelector } from './store';
+import { useAppDispatch, useAppSelector } from './store';
+import { currentStopSet } from './store/routeSlice';
 import { useResolvedTheme } from './features/theme';
 import { useHealthQuery } from './store/api';
 
@@ -31,6 +32,9 @@ export default function App() {
   }, [resolvedTheme]);
   const hasRoute = drafts.length > 0;
   const [tab, setTab] = useState<Tab>(() => savedTab() ?? 'route');
+  // A stop picked from the list to drive to: the route tab opens straight into navigation.
+  const [navigateTo, setNavigateTo] = useState<number | null>(null);
+  const dispatch = useAppDispatch();
   // Without a route there is only setup to do.
   const shown: Tab = hasRoute ? tab : 'setup';
 
@@ -69,12 +73,19 @@ export default function App() {
 
       {shown === 'route' &&
         (onMap ? (
-          <MapCard />
+          <MapCard navigateTo={navigateTo} onNavigateStarted={() => setNavigateTo(null)} />
         ) : (
           // Nothing on the map yet: locating the stops is the next step.
           <LocateCard />
         ))}
-      {shown === 'stops' && <StopReviewList onShowOnMap={() => setTab('route')} />}
+      {shown === 'stops' && <StopReviewList
+          onShowOnMap={() => setTab('route')}
+          onNavigate={(n) => {
+            dispatch(currentStopSet(n));
+            setNavigateTo(n);
+            setTab('route');
+          }}
+        />}
       {shown === 'setup' && (
         <>
           <ImportPanel />

@@ -275,3 +275,66 @@ def test_business_from_metadata():
     assert business_from_metadata({"business": True, "residential": True}) is True
     assert business_from_metadata({"residential": True}) is False
     assert business_from_metadata({}) is None
+
+
+def google_result(formatted: str, number: str, location_type: str, lat: float, lng: float, city: str, zip_code: str, **extra):
+    return {
+        "types": ["premise", "street_address"],
+        "formatted_address": formatted,
+        "geometry": {"location": {"lat": lat, "lng": lng}, "location_type": location_type},
+        "address_components": [
+            {"long_name": number, "types": ["street_number"]},
+            {"long_name": city, "types": ["locality"]},
+            {"short_name": "UT", "long_name": "Utah", "types": ["administrative_area_level_1"]},
+            {"long_name": zip_code, "types": ["postal_code"]},
+        ],
+        **extra,
+    }
+
+
+@pytest.mark.anyio
+async def test_google_trusts_an_exact_address_at_the_buildings_center():
+    exact = google_result("1040 N 950 W, Centerville, UT 84014, USA", "1040", "GEOMETRIC_CENTER", 40.9, -111.9, "Centerville", "84014")
+    async with mock_client(lambda _: httpx.Response(200, json={"status": "OK", "results": [exact]})) as client:
+        assert (await GoogleGeocoder("k").geocode(client, "1", "1040 N 950 W", AREA)).status == "ok"
+        # Another house number at that point is not this address.
+        assert (await GoogleGeocoder("k").geocode(client, "1", "1050 N 950 W", AREA)).status == "review"
+
+
+@pytest.mark.anyio
+async def test_batch_finds_stops_in_a_neighbouring_town_near_the_route():
+    centerville = RouteArea(zip="84014")
+    home = google_result("940 N 1250 W, Centerville, UT 84014, USA", "940", "ROOFTOP", 40.93, -111.90, "Centerville", "84014")
+    glen = google_result("1770 Eagle Glenn Cir, West Bountiful, UT 84087, USA", "1770", "ROOFTOP", 40.90, -111.91, "West Bountiful", "84087")
+    far = google_result("1 Far Rd, St George, UT 84770, USA", "1", "ROOFTOP", 37.1, -113.6, "St George", "84770")
+    from app.geocoding import providers
+
+    providers._TOWNS.clear()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "places.googleapis.com":
+            towns = ["Centerville", "Farmington", "West Bountiful", "St George"]
+            return httpx.Response(200, json={"places": [{"displayName": {"text": t}} for t in towns]})
+        if request.url.host != "maps.googleapis.com":
+            return httpx.Response(404)  # entry point / business lookups: not needed here
+        address, components = request.url.params["address"], request.url.params["components"]
+        if address == "940 N 1250 W":
+            return httpx.Response(200, json={"status": "OK", "results": [home]})
+        if address == "1770 EAGLE GLEN CIR" and "locality:West Bountiful" in components:
+            return httpx.Response(200, json={"status": "OK", "results": [glen]})
+        if address == "1 FAR RD" and "locality:St George" in components:
+            return httpx.Response(200, json={"status": "OK", "results": [far]})
+        return httpx.Response(200, json={"status": "ZERO_RESULTS", "results": []})
+
+    req = GeocodeRequest(area=centerville, addresses=[
+        {"id": "1", "address": "940 N 1250 W"},
+        {"id": "2", "address": "1770 EAGLE GLEN CIR"},
+        {"id": "3", "address": "1 FAR RD"},
+    ])
+    async with mock_client(handler) as client:
+        out = await geocode_batch(req, GoogleGeocoder("k"), MemoryGeocodeCache(), client)
+    assert [(r.status, r.city) for r in out.results] == [
+        ("ok", "Centerville"),
+        ("ok", "West Bountiful"),  # found next door
+        ("not_found", None),  # 300 km away: not this route's
+    ]

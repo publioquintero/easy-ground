@@ -38,7 +38,7 @@ export function stopMatches(d: StopDraft, query: string): boolean {
   return words.every((w) => (w.startsWith('#') ? tokens.includes(w) : tokens.some((t) => t.startsWith(w))));
 }
 
-export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {}) {
+export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () => void; onNavigate?: (stopNumber: number) => void } = {}) {
   const dispatch = useAppDispatch();
   const { drafts, issues, sourceName, geo, optimized, orderMode, settings, currentStopNumber } = useAppSelector((s) => s.route);
   const [editing, setEditing] = useState<number | typeof NEW | null>(null);
@@ -96,6 +96,8 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
   // The stop being edited stays visible even if the edit moves it out of the filter.
   const groups = sortShelfGroups(drafts.map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null));
   const inSid = (d: StopDraft) => !sid || shelfGroup(d.shelfId) === sid;
+  // A pending stop on the map can be driven to from here.
+  const navigable = (d: (typeof drafts)[number]) => !d.completed && geo[d.stopNumber]?.lat != null;
   const listed = ordered.filter((d) => d.stopNumber === editing || (inView(d) && inSid(d) && stopMatches(d, query)));
   const current = drafts.find((d) => d.stopNumber === currentStopNumber && !d.completed);
   const jumpToCurrent = () => {
@@ -217,51 +219,71 @@ export function StopReviewList({ onShowOnMap }: { onShowOnMap?: () => void } = {
               id={`stop-${d.stopNumber}`}
               className={`stop-item${isEditing ? ' editing' : ''}${d.stopNumber === current?.stopNumber ? ' is-current' : ''}`}
             >
-              <button
-                type="button"
-                className={`stop${d.completed ? ' done' : ''}${flags ? ' flagged' : ''}`}
-                aria-expanded={isEditing}
-                onClick={() => setEditing(isEditing ? null : d.stopNumber)}
-              >
-                <span className="num">
-                  {seq ?? d.stopNumber}
-                  {geo[d.stopNumber]?.status === 'ok' && <span className="located" title="On the map" />}
-                  {seq !== undefined && <span className="gc-num">#{d.stopNumber}</span>}
-                </span>
-                <div className="body">
-                  <div className="addr">
-                    {d.addressRaw || <span className="bad">No address</span>}
-                    {d.addressLine2 && <span className="addr2"> · {d.addressLine2}</span>}
+              <div className="stop-row">
+                <button
+                  type="button"
+                  className={`stop${d.completed ? ' done' : ''}${flags ? ' flagged' : ''}`}
+                  aria-expanded={isEditing}
+                  onClick={() => setEditing(isEditing ? null : d.stopNumber)}
+                >
+                  <span className="num">
+                    {seq ?? d.stopNumber}
+                    {geo[d.stopNumber]?.status === 'ok' && <span className="located" title="On the map" />}
+                    {seq !== undefined && <span className="gc-num">#{d.stopNumber}</span>}
+                  </span>
+                  <div className="body">
+                    <div className="addr">
+                      {d.addressRaw || <span className="bad">No address</span>}
+                      {d.addressLine2 && <span className="addr2"> · {d.addressLine2}</span>}
+                    </div>
+                    <div className="meta">
+                      {d.customerName}
+                      {geo[d.stopNumber]?.formatted && geo[d.stopNumber].status !== 'ok' && (
+                        <span className="match">→ {geo[d.stopNumber].formatted}</span>
+                      )}
+                      {d.business && (
+                        <span className="tag business" title={d.businessSource === 'verified' ? 'Verified by address' : undefined}>
+                          Business{d.businessSource === 'verified' ? ' ✓' : ''}
+                        </span>
+                      )}
+                      {d.stopType === 'pickup' && (
+                        <span className="tag pickup">Pickup {formatWindow(d.pickupWindow ?? settings.pickupWindow)}</span>
+                      )}
+                      {d.source === 'label' && <span className="tag pickup">From label</span>}
+                      {d.source === 'leftover' && <span className="tag pickup">Leftover</span>}
+                      {d.completed && <span className="tag">Completed</span>}
+                      {flags?.map((f) => <span key={f} className="tag amber">{f}</span>)}
+                    </div>
                   </div>
-                  <div className="meta">
-                    {d.customerName}
-                    {geo[d.stopNumber]?.formatted && geo[d.stopNumber].status !== 'ok' && (
-                      <span className="match">→ {geo[d.stopNumber].formatted}</span>
-                    )}
-                    {d.business && (
-                      <span className="tag business" title={d.businessSource === 'verified' ? 'Verified by address' : undefined}>
-                        Business{d.businessSource === 'verified' ? ' ✓' : ''}
-                      </span>
-                    )}
-                    {d.stopType === 'pickup' && (
-                      <span className="tag pickup">Pickup {formatWindow(d.pickupWindow ?? settings.pickupWindow)}</span>
-                    )}
-                    {d.source === 'label' && <span className="tag pickup">From label</span>}
-                    {d.source === 'leftover' && <span className="tag pickup">Leftover</span>}
-                    {d.completed && <span className="tag">Completed</span>}
-                    {flags?.map((f) => <span key={f} className="tag amber">{f}</span>)}
+                  <div className="pkg">
+                    <strong>{d.packageCount}</strong>
+                    <span>SID {d.shelfId ?? '—'}</span>
                   </div>
-                </div>
-                <div className="pkg">
-                  <strong>{d.packageCount}</strong>
-                  <span>SID {d.shelfId ?? '—'}</span>
-                </div>
-              </button>
+                </button>
+                {onNavigate && navigable(d) && (
+                  <button
+                    type="button"
+                    className="stop-nav"
+                    onClick={() => onNavigate(d.stopNumber)}
+                    aria-label={`Navigate to ${d.addressRaw}`}
+                    title="Navigate"
+                  >
+                    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden fill="currentColor">
+                      <path d="M3 11 21 3l-8 18-2-8-8-2Z" />
+                    </svg>
+                  </button>
+                )}
+              </div>
               {isEditing && onShowOnMap && !d.completed && geo[d.stopNumber]?.lat != null && (
                 <div className="row tight show-on-map">
                   <button className="button small-btn" onClick={() => { dispatch(currentStopSet(d.stopNumber)); onShowOnMap(); }}>
                     ◎ Go to this stop on the map
                   </button>
+                  {onNavigate && (
+                    <button className="button primary small-btn" onClick={() => onNavigate(d.stopNumber)}>
+                      Navigate
+                    </button>
+                  )}
                 </div>
               )}
               {isEditing && (

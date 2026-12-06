@@ -10,6 +10,9 @@ export interface RouteArea {
   zip?: string;
   city?: string;
   state?: string;
+  /** Center of the route (only sent with a request): biases matches and finds nearby towns. */
+  lat?: number;
+  lng?: number;
 }
 
 export type GeoStatus = 'ok' | 'review' | 'not_found' | 'error';
