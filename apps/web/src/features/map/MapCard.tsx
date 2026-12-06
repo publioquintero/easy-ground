@@ -8,9 +8,11 @@ import { formatClock, formatHhmm, formatWindow } from '../time';
 import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
+import { useBusinessNames } from './useBusinessNames';
 import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize';
 import { useDriverLocation, type LocationStatus } from './useDriverLocation';
 import { useResolvedTheme } from '../theme';
+import { NavigationScreen } from '../nav/NavigationScreen';
 
 export { houseNumberOf } from './mapModel';
 
@@ -63,6 +65,8 @@ export function MapCard() {
   const [focusMe, setFocusMe] = useState(0);
   const isLight = useResolvedTheme() === 'light';
   const [sheetOpen, setSheetOpen] = useState(false);
+  // In-app turn-by-turn navigation to the current stop (full screen over the map).
+  const [navigating, setNavigating] = useState(false);
   // "Delivered" by mistake (a bump, a wrong tap) can be taken back for a few seconds.
   const [undo, setUndo] = useState<{ stopNumbers: number[]; label: string } | null>(null);
   useEffect(() => {
@@ -118,6 +122,12 @@ export function MapCard() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const model = useMemo(() => modelFor(groupOrder, stopKind), [drafts, geo, currentStopNumber, order, settings.drivewayThresholdM, groupOrder, stopKind]);
   const alerts = useDrivewayAlerts(me, model, settings.voiceAlerts);
+  const businessNames = useBusinessNames(model);
+  // Nothing left to drive to: navigation ends.
+  const hasCurrent = model.current !== null;
+  useEffect(() => {
+    if (!hasCurrent) setNavigating(false);
+  }, [hasCurrent]);
 
   // Road geometry for the whole pending sequence: it only changes when the order or the
   // set of pending stops changes (not on every GPS update or stop selection). RTK Query
@@ -326,6 +336,28 @@ export function MapCard() {
   const sidLabel = kindInfo ? kindInfo.label : `SID ${groupOrder.map(groupLabel).join(', ')}`;
   const nextGroup = (groupOrder.length > 0 || !!stopKind) && allPending.length > 0;
 
+  const startNavigation = () => {
+    if (location.status !== 'on') location.start();
+    setNavigating(true);
+  };
+  if (navigating && current) {
+    return (
+      <NavigationScreen
+        target={current}
+        businessName={businessNames[current.stopNumber] ?? null}
+        after={pendingOnMap.slice(index + 1)}
+        me={me}
+        locationStatus={location.status}
+        onStartLocation={location.start}
+        voice={settings.voiceAlerts}
+        onExit={() => setNavigating(false)}
+        onDelivered={() => markDelivered()}
+        undo={undo}
+        onUndo={undoDelivered}
+      />
+    );
+  }
+
   return (
     <section className="map-screen" style={{ '--sheet-h': `${inset.bottom}px` } as CSSProperties}>
       <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
@@ -434,6 +466,11 @@ export function MapCard() {
         <div className="sheet-body">
           {current ? (
             <div className="current-stop" onTouchStart={onStopTouchStart} onTouchEnd={onStopTouchEnd}>
+              {businessNames[current.stopNumber] && (
+                <div className="business-name">
+                  <span aria-hidden>🏢</span> {businessNames[current.stopNumber]}
+                </div>
+              )}
               {/* The street, big; the house number is in its own box below, not repeated here. */}
               <div className="current-addr">
                 <strong>{house ? street?.trim() : current.stop.addressRaw}</strong>
@@ -441,7 +478,9 @@ export function MapCard() {
               </div>
               <div className="meta current-meta">
                 <span className="gc-tag">GC #{current.stopNumber}</span>
-                {current.stop.customerName && <span>{current.stop.customerName}</span>}
+                {current.stop.customerName && current.stop.customerName.toUpperCase() !== businessNames[current.stopNumber]?.toUpperCase() && (
+                  <span>{current.stop.customerName}</span>
+                )}
                 {current.stop.stopType === 'pickup' && (
                   <span className="tag pickup">
                     Pickup {formatWindow(pickupWindowOf(current.stop, rules))}
@@ -488,9 +527,9 @@ export function MapCard() {
                 </p>
               )}
               <div className="row stop-actions">
-                <a className="button primary" href={links!.apple} target="_blank" rel="noreferrer">
+                <button className="button primary" onClick={startNavigation}>
                   Navigate
-                </a>
+                </button>
                 <a className="button" href={links!.google} target="_blank" rel="noreferrer">
                   Google
                 </a>

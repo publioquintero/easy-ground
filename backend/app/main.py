@@ -13,14 +13,28 @@ from app.geocoding.models import GeocodeRequest, GeocodeResponse
 from app.geocoding.providers import CensusGeocoder, Geocoder, GoogleGeocoder
 from app.geocoding.service import geocode_batch
 from app.health import check_all
+from app.places import (
+    AutocompleteRequest,
+    AutocompleteResponse,
+    BusinessNamesRequest,
+    BusinessNamesResponse,
+    PlaceAddress,
+    PlacesUnavailable,
+    autocomplete,
+    business_names,
+    google_details,
+)
 from app.routing.google_matrix import MatrixError, road_matrix
 from app.routing.google_routes import RoutesError, road_path
 from app.routing.models import (
+    NavigateRequest,
+    NavigateResponse,
     RoadMatrixRequest,
     RoadMatrixResponse,
     RoadPathRequest,
     RoadPathResponse,
 )
+from app.routing.navigate import google_navigate, osrm_navigate
 from app.storage import ensure_bucket
 
 
@@ -109,6 +123,66 @@ async def route_matrix(
         raise HTTPException(status_code=502, detail=str(error)) from error
     except httpx.HTTPError as error:
         raise HTTPException(status_code=502, detail="Could not reach the routing service") from error
+
+
+@api.post("/routes/navigate")
+async def route_navigate(
+    body: NavigateRequest,
+    settings: SettingsDep,
+    http: Annotated[httpx.AsyncClient, Depends(get_http)],
+) -> NavigateResponse:
+    """Turn-by-turn steps from the driver to one stop (Google, or OSRM without a key)."""
+    try:
+        if settings.google_maps_api_key:
+            return await google_navigate(http, settings.google_maps_api_key, body)
+        return await osrm_navigate(http, body)
+    except RoutesError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="Could not reach the routing service") from error
+
+
+@api.post("/places/autocomplete")
+async def places_autocomplete(
+    body: AutocompleteRequest,
+    settings: SettingsDep,
+    http: Annotated[httpx.AsyncClient, Depends(get_http)],
+) -> AutocompleteResponse:
+    """Address suggestions while typing."""
+    try:
+        return await autocomplete(http, settings.google_maps_api_key, body)
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="Could not reach the suggestions service") from error
+
+
+@api.post("/places/business-names")
+async def places_business_names(
+    body: BusinessNamesRequest,
+    request: Request,
+    settings: SettingsDep,
+    http: Annotated[httpx.AsyncClient, Depends(get_http)],
+) -> BusinessNamesResponse:
+    """Names of the businesses at these addresses (needs Places enabled on the Google key)."""
+    try:
+        return await business_names(http, settings.google_maps_api_key, body, getattr(request.app.state, "redis", None))
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="Could not reach the places service") from error
+
+
+@api.get("/places/details")
+async def places_details(
+    id: str,
+    settings: SettingsDep,
+    http: Annotated[httpx.AsyncClient, Depends(get_http)],
+    session: str | None = None,
+) -> PlaceAddress:
+    """The full address (with ZIP) of a Google suggestion."""
+    if not settings.google_maps_api_key or not id.replace("-", "").replace("_", "").isalnum():
+        raise HTTPException(status_code=400, detail="Unknown place")
+    try:
+        return await google_details(http, settings.google_maps_api_key, id, session)
+    except (PlacesUnavailable, httpx.HTTPError) as error:
+        raise HTTPException(status_code=502, detail="Could not get this address") from error
 
 
 app.include_router(api)

@@ -26,3 +26,39 @@ export function parseAddressLine(line: string): LabelAddress | null {
   const city = parts[0]?.toUpperCase() ?? null;
   return { customerName: null, street, addressLine2, city, state, zip, trackingNumber: null, source: 'ocr' };
 }
+
+/** A suggestion's full address as a label (what a scanned box would give). */
+export function labelFromPlace(place: { street: string; unit?: string | null; city?: string | null; state?: string | null; zip?: string | null }): LabelAddress {
+  return {
+    customerName: null,
+    street: place.street.toUpperCase(),
+    addressLine2: place.unit ? (/^(APT|UNIT|STE|SUITE|#|LOT|BLDG|TRLR)\b/i.test(place.unit) ? place.unit : `# ${place.unit}`).toUpperCase() : null,
+    city: place.city?.toUpperCase() ?? null,
+    state: place.state?.toUpperCase() ?? null,
+    zip: place.zip ?? null,
+    trackingNumber: null,
+    source: 'ocr',
+  };
+}
+
+const words = (s: string) => s.toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(' ').filter(Boolean);
+
+/**
+ * Stops on today's route that fit what the driver is typing ("895 ced" → 8952 N CEDAR PASS RD):
+ * every typed word starts some word of the address. Pending stops first.
+ */
+export function routeMatches<T extends { stopNumber: number; addressRaw: string; addressLine2?: string | null; completed: boolean }>(
+  query: string,
+  stops: T[],
+  limit = 4,
+): T[] {
+  const typed = words(query);
+  if (typed.length === 0 || query.trim().length < 2) return [];
+  return stops
+    .filter((s) => {
+      const have = words(`${s.addressRaw} ${s.addressLine2 ?? ''}`);
+      return typed.every((t) => have.some((h) => h.startsWith(t)));
+    })
+    .sort((a, b) => Number(a.completed) - Number(b.completed) || a.stopNumber - b.stopNumber)
+    .slice(0, limit);
+}

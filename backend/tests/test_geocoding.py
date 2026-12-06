@@ -7,8 +7,8 @@ from app.geocoding.models import GeocodeRequest, RouteArea
 from app.geocoding.providers import (
     CensusGeocoder,
     GoogleGeocoder,
-    normalize_address,
     business_from_metadata,
+    normalize_address,
     pick_entry_point,
 )
 from app.geocoding.service import cache_key, geocode_batch

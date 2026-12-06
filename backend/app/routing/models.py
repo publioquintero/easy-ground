@@ -45,3 +45,30 @@ class RoadMatrixResponse(BaseModel):
     pairs: list[MatrixPair]
     # Pairs not found in the cache, i.e. what this call cost at Google.
     billed_elements: int
+
+
+class NavigateRequest(BaseModel):
+    """From the driver (with their heading, if moving) to one stop's entry."""
+
+    origin: Point
+    destination: Point
+    heading: float | None = Field(default=None, ge=0, le=360)
+
+
+class NavStep(BaseModel):
+    # "Turn right onto N Lake Mountain Rd"; the maneuver happens at the START of the step.
+    instruction: str
+    # Google-style name: TURN_LEFT, TURN_SLIGHT_RIGHT, UTURN_LEFT, ROUNDABOUT_RIGHT, DEPART…
+    maneuver: str
+    distance_m: int
+    duration_s: int
+    # Index in the response path where this step ends.
+    end_index: int
+
+
+class NavigateResponse(BaseModel):
+    provider: str
+    path: list[tuple[float, float]]
+    distance_m: int
+    duration_s: int
+    steps: list[NavStep]

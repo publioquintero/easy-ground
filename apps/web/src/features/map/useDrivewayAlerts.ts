@@ -47,7 +47,7 @@ export function drivewayAlert(
   return null;
 }
 
-function speak(text: string) {
+export function speak(text: string) {
   try {
     const synth = window.speechSynthesis;
     if (!synth) return;

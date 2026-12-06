@@ -6,6 +6,10 @@ export interface DriverPosition {
   /** Radius of uncertainty in meters (GPS outdoors ~5–20 m; Wi-Fi/cell can be 100s). */
   accuracy: number;
   at: number;
+  /** Direction of travel in degrees (0 = north) while moving; null when unknown or stopped. */
+  heading?: number | null;
+  /** Meters per second, when the phone reports it. */
+  speed?: number | null;
 }
 
 export type LocationStatus = 'off' | 'locating' | 'on' | 'denied' | 'unavailable' | 'insecure';
@@ -54,7 +58,14 @@ export function useDriverLocation() {
     writePref(true);
     watchId.current = navigator.geolocation.watchPosition(
       (p) => {
-        setPosition({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, at: p.timestamp });
+        setPosition({
+          lat: p.coords.latitude,
+          lng: p.coords.longitude,
+          accuracy: p.coords.accuracy,
+          at: p.timestamp,
+          heading: p.coords.heading !== null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null,
+          speed: p.coords.speed,
+        });
         setStatus('on');
       },
       (error) => {

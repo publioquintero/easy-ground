@@ -56,6 +56,50 @@ export interface RoadMatrixResponse {
   billed_elements: number;
 }
 
+export interface NavStep {
+  /** "Turn right onto N Main St"; the maneuver happens at the start of the step. */
+  instruction: string;
+  /** Google-style: TURN_LEFT, TURN_SLIGHT_RIGHT, UTURN_LEFT, ROUNDABOUT_RIGHT, MERGE, DEPART… */
+  maneuver: string;
+  distance_m: number;
+  duration_s: number;
+  /** Index in `path` where this step ends. */
+  end_index: number;
+}
+
+export interface NavigateResponse {
+  provider: string;
+  path: [number, number][];
+  distance_m: number;
+  duration_s: number;
+  steps: NavStep[];
+}
+
+export interface NavigateRequest {
+  origin: { lat: number; lng: number };
+  destination: { lat: number; lng: number };
+  heading?: number | null;
+}
+
+export interface PlaceAddress {
+  street: string;
+  unit: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface PlaceSuggestion {
+  id: string;
+  main: string;
+  secondary: string;
+  provider: 'google' | 'photon';
+  /** Known right away for OpenStreetMap results; Google's needs placeDetails. */
+  address: PlaceAddress | null;
+}
+
 export const api = createApi({
   reducerPath: 'api',
   baseQuery: fetchBaseQuery({ baseUrl: '/api' }),
@@ -74,7 +118,34 @@ export const api = createApi({
       query: (body) => ({ url: 'routes/matrix', method: 'POST', body }),
       keepUnusedDataFor: 600,
     }),
+    navigate: build.mutation<NavigateResponse, NavigateRequest>({
+      query: (body) => ({ url: 'routes/navigate', method: 'POST', body }),
+    }),
+    placeSuggestions: build.query<{ provider: string; suggestions: PlaceSuggestion[] }, { q: string; lat?: number; lng?: number; session?: string }>({
+      query: (body) => ({ url: 'places/autocomplete', method: 'POST', body }),
+      keepUnusedDataFor: 300,
+    }),
+    // Read-only POST, cached by its items (same businesses every day).
+    businessNames: build.query<
+      { available: boolean; names: { id: string; name: string | null }[] },
+      { items: { id: string; address: string; lat: number; lng: number; unit?: string | null; customer?: string | null }[] }
+    >({
+      query: (body) => ({ url: 'places/business-names', method: 'POST', body }),
+      keepUnusedDataFor: 3600,
+    }),
+    placeDetails: build.query<PlaceAddress, { id: string; session?: string }>({
+      query: ({ id, session }) => ({ url: 'places/details', params: session ? { id, session } : { id } }),
+    }),
   }),
 });
 
-export const { useHealthQuery, useGeocodeMutation, useRoadPathQuery, useLazyRoadMatrixQuery } = api;
+export const {
+  useHealthQuery,
+  useGeocodeMutation,
+  useRoadPathQuery,
+  useLazyRoadMatrixQuery,
+  useNavigateMutation,
+  usePlaceSuggestionsQuery,
+  useLazyPlaceDetailsQuery,
+  useBusinessNamesQuery,
+} = api;
