@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   // Lazily imported libraries: pre-bundle them at startup so Vite doesn't re-optimize
   // mid-session (which reloads the page and can load two copies of React).
-  optimizeDeps: { include: ['leaflet', 'react-leaflet', 'pdfjs-dist', 'tesseract.js', 'zxing-wasm/reader'] },
+  optimizeDeps: { include: ['leaflet', 'react-leaflet', 'maplibre-gl', 'pdfjs-dist', 'tesseract.js', 'zxing-wasm/reader'] },
   build: {
     rollupOptions: {
       output: {

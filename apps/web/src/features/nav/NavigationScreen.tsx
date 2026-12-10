@@ -380,6 +380,7 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
           onUserPan={() => setFollow(false)}
           inset={inset}
           overview={overview}
+          speed={me?.speed ?? null}
         />
       </Suspense>
 
