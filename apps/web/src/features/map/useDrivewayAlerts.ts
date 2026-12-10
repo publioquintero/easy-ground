@@ -47,7 +47,15 @@ export function drivewayAlert(
   return null;
 }
 
-export function speak(text: string) {
+let suppressed = false;
+/** The navigation screen's mute button also silences these alerts while it is open. */
+export function setVoiceSuppressed(on: boolean) {
+  suppressed = on;
+  if (on) window.speechSynthesis?.cancel();
+}
+
+export function speak(text: string, { force = false } = {}) {
+  if (suppressed && !force) return;
   try {
     const synth = window.speechSynthesis;
     if (!synth) return;

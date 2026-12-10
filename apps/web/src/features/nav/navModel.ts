@@ -135,3 +135,30 @@ export function dueAnnouncement(toManeuverM: number, speedMps: number | null, st
   if (stepLengthM > 1200 && toManeuverM <= 800 && toManeuverM > near * 2) return 'far';
   return null;
 }
+
+/**
+ * The banner text the way Google shows it: the road you're turning onto, big, and the verb
+ * underneath. "Turn right onto N Main St" → { road: "N Main St", action: "Turn right" }.
+ */
+export function splitInstruction(instruction: string): { road: string | null; action: string } {
+  const line = firstLine(instruction);
+  const m = line.match(/^(.*?)\s+(?:onto|on|to stay on|toward|towards)\s+(.+)$/i);
+  if (!m || m[2].length < 2) return { road: null, action: line };
+  return { road: m[2].replace(/\.$/, ''), action: m[1] };
+}
+
+export type StopStage = 'approach' | 'arriving';
+
+/**
+ * How close the stop is, for the alerts: "approach" ~20 s out (at least 250 m), "arriving"
+ * ~8 s out (at least 80 m). Speed in m/s; unknown or slow counts as city speed.
+ */
+export function stopStage(remainingM: number, speedMps: number | null): StopStage | null {
+  const v = Math.max(speedMps ?? 0, 8);
+  if (remainingM <= Math.max(80, v * 8)) return 'arriving';
+  if (remainingM <= Math.max(250, v * 20)) return 'approach';
+  return null;
+}
+
+/** Approach window (meters) for the stop, the size of the countdown bar. */
+export const approachWindow = (speedMps: number | null) => Math.max(250, Math.max(speedMps ?? 0, 8) * 20);

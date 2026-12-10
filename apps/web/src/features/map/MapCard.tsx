@@ -363,6 +363,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
         locationStatus={location.status}
         onStartLocation={location.start}
         voice={settings.voiceAlerts}
+        drivewayMessage={alerts.message}
         onExit={() => setNavigating(false)}
         onDelivered={() => markDelivered()}
         undo={undo}

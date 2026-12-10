@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NavStep } from '../../store/api';
-import { cumulative, dueAnnouncement, formatDistance, navProgress, speakable, spokenDistance, type Pt } from './navModel';
+import { cumulative, dueAnnouncement, formatDistance, navProgress, speakable, splitInstruction, spokenDistance, stopStage, type Pt } from './navModel';
 
 // North 0.001° (~111 m) per point, then east along the same latitude.
 const path: Pt[] = [
@@ -64,5 +64,26 @@ describe('dueAnnouncement', () => {
     expect(dueAnnouncement(150, 20, 3000)).toBe('near');
     expect(dueAnnouncement(15, 5, 300)).toBe('now');
     expect(dueAnnouncement(300, 10, 400)).toBeNull();
+  });
+});
+
+describe('splitInstruction', () => {
+  it('puts the road first', () => {
+    expect(splitInstruction('Turn right onto N Main St')).toEqual({ road: 'N Main St', action: 'Turn right' });
+    expect(splitInstruction('Head north on 400 E\nRestricted usage road')).toEqual({ road: '400 E', action: 'Head north' });
+  });
+  it('keeps instructions without a road as they are', () => {
+    expect(splitInstruction('Make a U-turn')).toEqual({ road: null, action: 'Make a U-turn' });
+  });
+});
+
+describe('stopStage', () => {
+  it('approaches, then arrives', () => {
+    expect(stopStage(600, 10)).toBeNull();
+    expect(stopStage(200, 10)).toBe('approach');
+    expect(stopStage(70, 10)).toBe('arriving');
+    // Faster: the warnings come earlier.
+    expect(stopStage(350, 20)).toBe('approach');
+    expect(stopStage(150, 20)).toBe('arriving');
   });
 });

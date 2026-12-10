@@ -17,6 +17,8 @@ interface Props {
   onUserPan: () => void;
   /** Pixels covered at the top (instruction banner) and bottom (trip panel). */
   inset: { top: number; bottom: number };
+  /** Bumped by the overview button: frame the whole route again. */
+  overview?: number;
 }
 
 const FOLLOW_ZOOM = 18;
@@ -24,17 +26,17 @@ const FOLLOW_ZOOM = 18;
 const arrowIcon = (heading: number) =>
   L.divIcon({
     className: '',
-    html: `<div class="nav-arrow" style="transform: rotate(${Math.round(heading)}deg)"><svg viewBox="0 0 40 40" width="40" height="40"><path d="M20 4 33 34 20 27 7 34Z"/></svg></div>`,
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
+    html: `<div class="nav-puck"><div class="nav-arrow" style="transform: rotate(${Math.round(heading)}deg)"><svg viewBox="0 0 40 40" width="34" height="34"><path d="M20 5 32 33 20 26 8 33Z"/></svg></div></div>`,
+    iconSize: [48, 48],
+    iconAnchor: [24, 24],
   });
 
 const destIcon = (label: string) =>
   L.divIcon({
     className: '',
-    html: `<div class="nav-dest-pin"><span>${label.replace(/[<>&"]/g, '')}</span></div>`,
-    iconSize: [44, 52],
-    iconAnchor: [22, 50],
+    html: `<div class="nav-dest-pin"><span class="nav-dest-label">${label.replace(/[<>&"]/g, '')}</span><svg viewBox="0 0 24 32" width="30" height="40"><path d="M12 31s10-11.2 10-18.5A10 10 0 0 0 2 12.5C2 19.8 12 31 12 31Z"/><circle cx="12" cy="12.5" r="3.8" fill="#fff"/></svg></div>`,
+    iconSize: [60, 66],
+    iconAnchor: [30, 64],
   });
 
 /** Keeps the driver in the lower part of the screen, so more of the road ahead shows. */
@@ -71,18 +73,22 @@ function Follow({ me, follow, inset, onUserPan }: Pick<Props, 'me' | 'follow' | 
 }
 
 /** When not following, frame the whole route once it arrives. */
-function FrameRoute({ path, follow }: { path: Pt[] | null; follow: boolean }) {
+function FrameRoute({ path, follow, overview, me, inset }: { path: Pt[] | null; follow: boolean; overview: number; me: Pt | null; inset: Props['inset'] }) {
   const map = useMap();
-  const framed = useRef<Pt[] | null>(null);
+  const framed = useRef<{ path: Pt[]; overview: number } | null>(null);
   useEffect(() => {
-    if (follow || !path || path.length < 2 || framed.current === path) return;
-    framed.current = path;
-    map.fitBounds(L.latLngBounds(path), { padding: [40, 40], maxZoom: 17 });
-  }, [map, path, follow]);
+    if (follow || !path || path.length < 2) return;
+    if (framed.current?.path === path && framed.current.overview === overview) return;
+    framed.current = { path, overview };
+    const bounds = L.latLngBounds(path);
+    if (me) bounds.extend(me);
+    map.fitBounds(bounds, { paddingTopLeft: [40, inset.top + 30], paddingBottomRight: [70, inset.bottom + 30], maxZoom: 17 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, path, follow, overview]);
   return null;
 }
 
-export default function NavMap({ me, heading, path, doneIndex, dest, destLabel, follow, onUserPan, inset }: Props) {
+export default function NavMap({ me, heading, path, doneIndex, dest, destLabel, follow, onUserPan, inset, overview = 0 }: Props) {
   const ahead = path ? path.slice(Math.max(0, doneIndex)) : null;
   const behind = path && doneIndex > 0 ? path.slice(0, doneIndex + 1) : null;
   return (
@@ -93,17 +99,17 @@ export default function NavMap({ me, heading, path, doneIndex, dest, destLabel, 
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         maxZoom={19}
       />
-      {behind && <Polyline positions={behind} pathOptions={{ color: '#8b95a3', weight: 7, opacity: 0.5 }} interactive={false} />}
+      {behind && <Polyline positions={behind} pathOptions={{ color: '#9aa0a6', weight: 8, opacity: 0.55, lineCap: 'round', lineJoin: 'round' }} interactive={false} />}
       {ahead && ahead.length > 1 && (
         <>
-          <Polyline positions={ahead} pathOptions={{ color: '#0b3d91', weight: 11, opacity: 0.9 }} interactive={false} />
-          <Polyline positions={ahead} pathOptions={{ color: '#4c8dff', weight: 7, opacity: 1 }} interactive={false} />
+          <Polyline positions={ahead} pathOptions={{ color: '#1967d2', weight: 13, opacity: 1, lineCap: 'round', lineJoin: 'round' }} interactive={false} />
+          <Polyline positions={ahead} pathOptions={{ color: '#4285f4', weight: 8, opacity: 1, lineCap: 'round', lineJoin: 'round' }} interactive={false} />
         </>
       )}
       <Marker position={dest} icon={destIcon(destLabel)} interactive={false} />
       {me && <Marker position={me} icon={arrowIcon(heading)} zIndexOffset={2000} interactive={false} />}
       <Follow me={me} follow={follow} inset={inset} onUserPan={onUserPan} />
-      <FrameRoute path={path} follow={follow} />
+      <FrameRoute path={path} follow={follow} overview={overview} me={me} inset={inset} />
     </MapContainer>
   );
 }
