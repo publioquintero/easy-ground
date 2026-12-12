@@ -141,7 +141,7 @@ function Camera({ model, me, focusMe, inset }: { model: MapModel; me?: DriverPos
 export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset = NO_INSET }: Props) {
   // Draw completed first so pending/current pins sit on top.
   const ordered = useMemo(() => {
-    const rank = { done: 0, pending: 1, check: 2, current: 3 } as const;
+    const rank = { done: 0, attempted: 1, pending: 2, check: 3, current: 4 } as const;
     return [...model.markers].sort((a, b) => rank[a.state] - rank[b.state]);
   }, [model.markers]);
   const [zoom, setZoom] = useState(4);
@@ -164,7 +164,7 @@ export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset
       )}
       {/* Private driveways: where the truck turns in (dot on the road) and the drive to the house. */}
       {ordered
-        .filter((m) => m.entry && m.driveway?.isPrivate && m.state !== 'done')
+        .filter((m) => m.entry && m.driveway?.isPrivate && m.state !== 'done' && m.state !== 'attempted')
         .map((m) => (
           <Polyline
             key={`drive-${m.stopNumber}`}
@@ -174,7 +174,7 @@ export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset
           />
         ))}
       {ordered
-        .filter((m) => m.entry && m.driveway?.isPrivate && m.state !== 'done')
+        .filter((m) => m.entry && m.driveway?.isPrivate && m.state !== 'done' && m.state !== 'attempted')
         .map((m) => (
           <CircleMarker
             key={`entry-${m.stopNumber}`}

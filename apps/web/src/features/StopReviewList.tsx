@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { shelfGroup, sortShelfGroups, type StopDraft } from '@easy-ground/core';
+import { attemptLabel, shelfGroup, sortShelfGroups, type StopDraft } from '@easy-ground/core';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
   currentStopSet,
@@ -24,7 +24,7 @@ const ISSUE_LABEL: Record<string, string> = {
 
 const NEW = 'new' as const;
 
-type Show = 'pending' | 'review' | 'done' | 'all';
+type Show = 'pending' | 'review' | 'done' | 'failed' | 'all';
 
 /** Upper-case words of the query; a stop matches when its text has every one of them. */
 const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z0-9#]+/g, ' ').trim();
@@ -77,6 +77,7 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
   const pending = drafts.filter((d) => !d.completed);
   const packages = pending.reduce((sum, d) => sum + d.packageCount, 0);
   const flaggedStops = drafts.filter((d) => issuesByStop.has(d.stopNumber));
+  const failedStops = drafts.filter((d) => d.completed && d.attempt);
 
   // Same order as the map: optimized driving order when chosen, else GroundCloud's "#".
   // Stops outside the optimized order (completed, added later) follow, by "#".
@@ -92,6 +93,7 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
     show === 'all' ||
     (show === 'pending' && !d.completed) ||
     (show === 'done' && d.completed) ||
+    (show === 'failed' && d.completed && !!d.attempt) ||
     (show === 'review' && issuesByStop.has(d.stopNumber));
   // The stop being edited stays visible even if the edit moves it out of the filter.
   const groups = sortShelfGroups(drafts.map((d) => shelfGroup(d.shelfId)).filter((g): g is string => g !== null));
@@ -193,6 +195,7 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
               ['pending', `Pending ${pending.length}`],
               ['review', `Review ${flaggedStops.length}`],
               ['done', `Done ${drafts.length - pending.length}`],
+              ...(failedStops.length > 0 || show === 'failed' ? [['failed', `Not delivered ${failedStops.length}`] as const] : []),
               ['all', 'All'],
             ] as const
           ).map(([value, label]) => (
@@ -222,7 +225,7 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
               <div className="stop-row">
                 <button
                   type="button"
-                  className={`stop${d.completed ? ' done' : ''}${flags ? ' flagged' : ''}`}
+                  className={`stop${d.completed ? (d.attempt ? ' done failed' : ' done') : ''}${flags ? ' flagged' : ''}`}
                   aria-expanded={isEditing}
                   onClick={() => setEditing(isEditing ? null : d.stopNumber)}
                 >
@@ -251,7 +254,12 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
                       )}
                       {d.source === 'label' && <span className="tag pickup">From label</span>}
                       {d.source === 'leftover' && <span className="tag pickup">Leftover</span>}
-                      {d.completed && <span className="tag">Completed</span>}
+                      {d.completed &&
+                        (d.attempt ? (
+                          <span className="tag bad">Not delivered · {attemptLabel(d.attempt.reason)}</span>
+                        ) : (
+                          <span className="tag">Delivered</span>
+                        ))}
                       {flags?.map((f) => <span key={f} className="tag amber">{f}</span>)}
                     </div>
                   </div>
@@ -274,6 +282,19 @@ export function StopReviewList({ onShowOnMap, onNavigate }: { onShowOnMap?: () =
                   </button>
                 )}
               </div>
+              {isEditing && d.completed && d.attempt && (
+                <div className="row tight show-on-map">
+                  <button
+                    className="button small-btn"
+                    onClick={() => {
+                      dispatch(stopUpdated({ stopNumber: d.stopNumber, changes: { completed: false, attempt: null } }));
+                      setEditing(null);
+                    }}
+                  >
+                    ↻ Try again (back to pending)
+                  </button>
+                </div>
+              )}
               {isEditing && onShowOnMap && !d.completed && geo[d.stopNumber]?.lat != null && (
                 <div className="row tight show-on-map">
                   <button className="button small-btn" onClick={() => { dispatch(currentStopSet(d.stopNumber)); onShowOnMap(); }}>

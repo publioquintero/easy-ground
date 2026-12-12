@@ -22,8 +22,13 @@ export interface StopDraft {
   /** Raw address as read (may be truncated with "…"). */
   addressRaw: string;
   addressLine2: string | null;
-  /** True when GroundCloud already shows Delivered/Attempted. */
+  /** True when the stop is finished for today: delivered, or attempted (see `attempt`). */
   completed: boolean;
+  /**
+   * Set when the driver went but couldn't deliver (closed, no one to sign…): the stop is
+   * finished for today (`completed`) but the package goes back. Absent/null = delivered.
+   */
+  attempt?: StopAttempt | null;
   /** Commercial stop (delivered first). Guessed on import, editable by the driver. */
   business?: boolean;
   /** Who set `business`: the address check ('verified') or the driver ('driver'). Absent = guessed. */
@@ -41,6 +46,35 @@ export interface StopDraft {
   /** Pickups only: when the pickup can be made. Absent/null = the driver's default window. */
   pickupWindow?: TimeWindow | null;
 }
+
+/** Why a stop wasn't delivered (a failed attempt). */
+export type AttemptReason =
+  | 'closed'
+  | 'no_signature'
+  | 'no_access'
+  | 'address_not_found'
+  | 'package_missing'
+  | 'refused'
+  | 'other';
+
+export interface StopAttempt {
+  reason: AttemptReason;
+  /** When it was marked, ISO time. */
+  at: string;
+}
+
+/** Driver-facing labels, in the order the picker shows them. */
+export const ATTEMPT_REASONS: { reason: AttemptReason; label: string }[] = [
+  { reason: 'closed', label: 'Business closed' },
+  { reason: 'no_signature', label: 'No one to sign' },
+  { reason: 'no_access', label: 'No access (gate, dog)' },
+  { reason: 'address_not_found', label: "Can't find address" },
+  { reason: 'package_missing', label: "Can't find package" },
+  { reason: 'refused', label: 'Refused' },
+  { reason: 'other', label: 'Other' },
+];
+
+export const attemptLabel = (reason: AttemptReason) => ATTEMPT_REASONS.find((r) => r.reason === reason)?.label ?? 'Not delivered';
 
 /** A time range on the route's day, local time "HH:MM". */
 export interface TimeWindow {

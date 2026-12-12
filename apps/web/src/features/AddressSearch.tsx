@@ -67,7 +67,7 @@ export function AddressSearch({
       key: `stop-${s.stopNumber}`,
       kind: 'route',
       main: `${s.addressRaw}${s.addressLine2 ? ` · ${s.addressLine2}` : ''}`,
-      secondary: `GC #${s.stopNumber}${s.shelfId ? ` · SID ${s.shelfId}` : ''}${s.completed ? ' · marked delivered' : ''}`,
+      secondary: `GC #${s.stopNumber}${s.shelfId ? ` · SID ${s.shelfId}` : ''}${s.completed ? (s.attempt ? ' · not delivered' : ' · marked delivered') : ''}`,
       stop: s,
     }));
     // Server results for an older query are still shown (stale is better than flicker).

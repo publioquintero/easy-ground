@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { sideOfArrival } from '@easy-ground/core';
+import { sideOfArrival, type AttemptReason } from '@easy-ground/core';
 import { useNavigateMutation, type NavigateResponse } from '../../store/api';
 import { formatClock } from '../time';
 import { drivePoint, houseNumberOf, navigationLinks, type StopMarker } from '../map/mapModel';
 import { setVoiceSuppressed, speak } from '../map/useDrivewayAlerts';
 import type { DriverPosition, LocationStatus } from '../map/useDriverLocation';
 import { ManeuverIcon } from './ManeuverIcon';
+import { AttemptPicker } from '../AttemptPicker';
 import { chime, unlockAudio, type ChimeKind } from './navSound';
 import {
   bearing,
@@ -54,6 +55,8 @@ interface Props {
   drivewayMessage?: string | null;
   onExit: () => void;
   onDelivered: () => void;
+  /** Went there but couldn't deliver, and why. */
+  onNotDelivered: (reason: AttemptReason) => void;
   undo: { label: string } | null;
   onUndo: () => void;
 }
@@ -81,7 +84,7 @@ const readMuted = () => {
  * the next maneuver is on top (spoken too), and on arrival the stop's facts and "Delivered"
  * take over; after Delivered it goes on to the next stop by itself.
  */
-export function NavigationScreen({ target, businessName, after, me, locationStatus, onStartLocation, voice, drivewayMessage, onExit, onDelivered, undo, onUndo }: Props) {
+export function NavigationScreen({ target, businessName, after, me, locationStatus, onStartLocation, voice, drivewayMessage, onExit, onDelivered, onNotDelivered, undo, onUndo }: Props) {
   const [fetchRoute] = useNavigateMutation();
   const [route, setRoute] = useState<Route | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +103,9 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
   const hint = useRef(0);
   const said = useRef(new Set<string>());
   const arrivedFor = useRef<number | null>(null);
+  // The "why not delivered" choices, closed again for each new stop.
+  const [failOpen, setFailOpen] = useState(false);
+  useEffect(() => setFailOpen(false), [target.stopNumber]);
   // The last heading worth trusting (GPS heading is missing when stopped).
   const lastHeading = useRef(0);
 
@@ -488,7 +494,7 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
       <div className="nav-bottom" ref={setBottomEl}>
         {undo && (
           <div className="undo-toast" role="status">
-            <span>Delivered {undo.label}</span>
+            <span>{undo.label}</span>
             <button className="undo-btn" onClick={onUndo}>Undo</button>
           </div>
         )}
@@ -528,10 +534,24 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
               {sideText && <> · <b className="text">{sideText.toUpperCase()}</b> side</>}
             </span>
           </div>
+          {arrived && !failOpen && (
+            <button className="button fail-btn nav-fail" onClick={() => setFailOpen(true)}>
+              Not delivered…
+            </button>
+          )}
           <button className={`button done-btn nav-done${arrived ? ' big' : ''}`} onClick={onDelivered}>
             Delivered ✓
           </button>
         </div>
+        {failOpen && (
+          <AttemptPicker
+            onPick={(reason) => {
+              setFailOpen(false);
+              onNotDelivered(reason);
+            }}
+            onCancel={() => setFailOpen(false)}
+          />
+        )}
         {target.stop.customerNotes && (arrived || stage === 'arriving') && (
           <div className="side-bar notes-bar">
             <span aria-hidden>✎</span> {target.stop.customerNotes}

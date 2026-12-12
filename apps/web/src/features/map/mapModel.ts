@@ -1,7 +1,7 @@
 import { DEFAULT_DRIVEWAY_THRESHOLD_M, detectPrivateDriveway, type StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
 
-export type MarkerState = 'current' | 'pending' | 'check' | 'done';
+export type MarkerState = 'current' | 'pending' | 'check' | 'done' | 'attempted';
 
 export interface StopMarker {
   stopNumber: number;
@@ -57,7 +57,9 @@ export function buildMapModel(
   const markers: StopMarker[] = located.map((stop) => {
     const g = geo[stop.stopNumber];
     const state: MarkerState = stop.completed
-      ? 'done'
+      ? stop.attempt
+        ? 'attempted'
+        : 'done'
       : stop.stopNumber === current?.stopNumber
         ? 'current'
         : g.status === 'review'

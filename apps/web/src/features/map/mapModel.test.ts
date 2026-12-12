@@ -31,6 +31,13 @@ describe('buildMapModel', () => {
   it('falls back to the first pending stop when the current one is completed', () => {
     expect(buildMapModel(drafts, located, 1).current?.stopNumber).toBe(2);
   });
+
+  it('shows a failed attempt apart from a delivery, and out of the route', () => {
+    const failed = { ...stop(2, true), attempt: { reason: 'closed' as const, at: '2026-12-12T15:00:00Z' } };
+    const m = buildMapModel([stop(1, true), failed, stop(5)], { 1: geo(1), 2: geo(2), 5: geo(5) }, null);
+    expect(m.markers.map((x) => [x.stopNumber, x.state])).toEqual([[1, 'done'], [2, 'attempted'], [5, 'current']]);
+    expect(m.sequence.map((x) => x.stopNumber)).toEqual([5]);
+  });
 });
 
 describe('buildMapModel — optimized order', () => {

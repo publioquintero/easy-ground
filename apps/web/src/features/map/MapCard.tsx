@@ -3,7 +3,7 @@ import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopKindSet, stopUpdated, type StopKindFilter } from '../../store/routeSlice';
-import { distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type RightSideMode, type TimeRules } from '@easy-ground/core';
+import { attemptLabel, distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type AttemptReason, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
 import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
@@ -13,6 +13,7 @@ import { computeOptimizedOrder, miles, optimizationPoints } from './useOptimize'
 import { useDriverLocation, type LocationStatus } from './useDriverLocation';
 import { useResolvedTheme } from '../theme';
 import { NavigationScreen } from '../nav/NavigationScreen';
+import { AttemptPicker } from '../AttemptPicker';
 
 export { houseNumberOf } from './mapModel';
 
@@ -68,7 +69,10 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   // In-app turn-by-turn navigation to the current stop (full screen over the map).
   const [navigating, setNavigating] = useState(false);
   // "Delivered" by mistake (a bump, a wrong tap) can be taken back for a few seconds.
+  // "Not delivered" too: the toast says which.
   const [undo, setUndo] = useState<{ stopNumbers: number[]; label: string } | null>(null);
+  // The "why not delivered" choices, open under the current stop.
+  const [failOpen, setFailOpen] = useState(false);
   useEffect(() => {
     if (!undo) return;
     const timer = window.setTimeout(() => setUndo(null), 6000);
@@ -138,6 +142,8 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   }, [navigateTo]);
   // Nothing left to drive to: navigation ends.
   const hasCurrent = model.current !== null;
+  // The reasons belong to one stop: close them when the stop changes.
+  useEffect(() => setFailOpen(false), [model.current?.stopNumber]);
   useEffect(() => {
     if (!hasCurrent) setNavigating(false);
   }, [hasCurrent]);
@@ -285,16 +291,24 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   const routeLinkCount = Math.min(ahead.length, GOOGLE_MAPS_MAX_STOPS);
   const measure = optimized?.metric === 'road' ? 'by road' : 'straight-line';
 
+  const where = current ? (house ? `${house} ${street?.trim() ?? ''}` : `#${current.stopNumber}`) : '';
   const markDelivered = (alsoHere: number[] = []) => {
     if (!current) return;
     const numbers = [current.stopNumber, ...alsoHere];
-    for (const n of numbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: true } }));
-    const where = house ? `${house} ${street?.trim() ?? ''}` : `#${current.stopNumber}`;
-    setUndo({ stopNumbers: numbers, label: numbers.length > 1 ? `${numbers.length} stops at ${where}` : where });
+    for (const n of numbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: true, attempt: null } }));
+    setFailOpen(false);
+    setUndo({ stopNumbers: numbers, label: `Delivered ${numbers.length > 1 ? `${numbers.length} stops at ${where}` : where}` });
+  };
+  // Went there but couldn't deliver: finished for today, the package goes back.
+  const markNotDelivered = (reason: AttemptReason) => {
+    if (!current) return;
+    dispatch(stopUpdated({ stopNumber: current.stopNumber, changes: { completed: true, attempt: { reason, at: new Date().toISOString() } } }));
+    setFailOpen(false);
+    setUndo({ stopNumbers: [current.stopNumber], label: `Not delivered (${attemptLabel(reason)}) ${where}` });
   };
   const undoDelivered = () => {
     if (!undo) return;
-    for (const n of undo.stopNumbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: false } }));
+    for (const n of undo.stopNumbers) dispatch(stopUpdated({ stopNumber: n, changes: { completed: false, attempt: null } }));
     dispatch(currentStopSet(undo.stopNumbers[0]));
     setUndo(null);
   };
@@ -311,6 +325,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   }
   // Progress of the whole route and when it should end (road time + time at each stop).
   const doneCount = drafts.filter((d) => d.completed).length;
+  const failedCount = drafts.filter((d) => d.completed && d.attempt).length;
   const finishAt = road.currentData
     ? nowDate.getTime() + (road.currentData.duration_s + pendingOnMap.length * (settings.stopMinutes ?? 2) * 60) * 1000
     : null;
@@ -366,6 +381,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
         drivewayMessage={alerts.message}
         onExit={() => setNavigating(false)}
         onDelivered={() => markDelivered()}
+        onNotDelivered={markNotDelivered}
         undo={undo}
         onUndo={undoDelivered}
       />
@@ -468,12 +484,12 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
         >
           <span className="grip" aria-hidden />
           <span className="handle-label">
-            {doneCount}/{drafts.length} done · {sheetOpen ? 'Less ▾' : 'More ▴'}
+            {doneCount}/{drafts.length} done{failedCount > 0 && <> ({failedCount} not delivered)</>} · {sheetOpen ? 'Less ▾' : 'More ▴'}
           </span>
         </button>
         {undo && (
           <div className="undo-toast" role="status">
-            <span>Delivered {undo.label}</span>
+            <span>{undo.label}</span>
             <button className="undo-btn" onClick={undoDelivered}>Undo</button>
           </div>
         )}
@@ -551,6 +567,13 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
                   Delivered ✓
                 </button>
               </div>
+              {failOpen ? (
+                <AttemptPicker onPick={markNotDelivered} onCancel={() => setFailOpen(false)} />
+              ) : (
+                <button className="button fail-btn fail-toggle" onClick={() => setFailOpen(true)}>
+                  Not delivered…
+                </button>
+              )}
               {hereToo.length > 0 && (
                 <div className="here-too">
                   <span className="small">

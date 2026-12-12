@@ -11,7 +11,7 @@ export function useBusinessNames(model: MapModel): Record<number, string> {
   const items = useMemo(
     () =>
       model.markers
-        .filter((m) => m.stop.business === true && m.state !== 'done')
+        .filter((m) => m.stop.business === true && !m.stop.completed)
         .map((m) => ({
           id: String(m.stopNumber),
           // The street (its house number picks the place); the suite and customer narrow it down.

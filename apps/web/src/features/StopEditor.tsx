@@ -63,6 +63,8 @@ export function StopEditor({ stop, flags, takenNumbers, isNew, onSave, onCancel,
       addressRaw: address.replace(/(…|\.+)$/, ''),
       addressLine2: clean(form.addressLine2),
       completed: form.completed,
+      // Back to pending: a failed attempt no longer applies.
+      ...(form.completed ? {} : { attempt: null }),
       business: form.business,
       // A driver's choice wins over the address check from then on.
       ...(form.business !== (stop.business ?? false) ? { businessSource: 'driver' as const } : {}),

@@ -63,7 +63,7 @@ export function LeftoversCard({ onAdded }: { onAdded?: () => void } = {}) {
       if (match.kind !== 'none') {
         // A stop marked delivered with its box still on the truck: it's pending again.
         if (match.stop.completed) {
-          dispatch(stopUpdated({ stopNumber: match.stop.stopNumber, changes: { completed: false } }));
+          dispatch(stopUpdated({ stopNumber: match.stop.stopNumber, changes: { completed: false, attempt: null } }));
           reopened.push(match.stop.stopNumber);
           const g = geo[match.stop.stopNumber];
           if (!g || g.lat === null) relocate.push(match.stop);
