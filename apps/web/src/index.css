@@ -151,7 +151,7 @@ a.button { text-decoration: none; }
 .side-bar { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; font-weight: 800; font-size: 1.1rem; letter-spacing: 0.02em; }
 .side-right { background: rgba(61, 220, 132, 0.15); color: var(--good); border: 1px solid rgba(61, 220, 132, 0.5); }
 .side-left { background: rgba(245, 179, 1, 0.12); color: var(--amber); border: 1px solid rgba(245, 179, 1, 0.45); }
-.driveway-bar { background: rgba(245, 179, 1, 0.15); color: var(--amber); border: 1px solid rgba(245, 179, 1, 0.6); font-size: 1rem; }
+.driveway-bar, .warning-bar { background: rgba(245, 179, 1, 0.15); color: var(--amber); border: 1px solid rgba(245, 179, 1, 0.6); font-size: 1rem; }
 .alert-note { font-weight: 600; }
 .driver-settings { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .driver-settings summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
@@ -269,14 +269,14 @@ a.button { text-decoration: none; }
 :root[data-theme='light'] .tag.business { background: rgba(110, 60, 200, 0.12); color: #5a2ab0; }
 :root[data-theme='light'] .button { font-weight: 650; }
 :root[data-theme='light'] .sheet, :root[data-theme='light'] .pill { box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18); }
-:root[data-theme='light'] .driveway-bar, :root[data-theme='light'] .side-left { background: #fff1cc; }
+:root[data-theme='light'] .driveway-bar, :root[data-theme='light'] .warning-bar, :root[data-theme='light'] .side-left { background: #fff1cc; }
 :root[data-theme='light'] .side-right { background: #dcf5e6; }
 
 /* Stop sheet details */
 .current-meta { margin-top: 2px; }
 .gc-tag { font-variant-numeric: tabular-nums; }
 .sheet .current-addr strong { font-size: 1.15rem; }
-.sheet .driveway-bar { font-size: 0.9rem; }
+.sheet .driveway-bar, .sheet .warning-bar { font-size: 0.9rem; }
 .sheet .stop-actions .done-btn { margin-left: 10px; }
 .stepper-mini { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
 .stepper-mini .small { margin: 0; }
@@ -333,7 +333,19 @@ a.button { text-decoration: none; }
 .map-top-bar .pill-select { flex: 0 1 auto; min-width: 0; }
 .map-top-bar .pill-select select { max-width: 26vw; min-width: 0; text-overflow: ellipsis; }
 .map-top-bar .pill-btn { flex: 0 0 40px; }
-@media (max-width: 360px) { .pill-eta { display: none; } }
+@media (max-width: 360px) {
+  .pill-eta { display: none; }
+  /* Small phones: the three buttons and the house number must fit inside the sheet. */
+  .sheet .stop-actions .button { padding: 0 6px; font-size: 0.9rem; min-width: 0; }
+  .sheet .stop-actions .done-btn { margin-left: 2px; }
+  .sheet .load-facts .fact { padding: 8px; }
+  .sheet .load-facts .fact strong { font-size: 1.55rem; }
+}
+/* Map-only view: hide button on the sheet's corner, and the current stop in one line. */
+.sheet-hide { position: absolute; top: 4px; right: 8px; min-height: 36px; padding: 0 12px; font: inherit; font-size: 0.8rem; font-weight: 700;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; cursor: pointer; }
+.mini-stop { max-width: 100%; padding: 0 14px; font-size: 1rem; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body[hidden] { display: none; }
 
 /* In-app navigation, laid out like a phone navigation app: green maneuver banner on top,
    alerts under it, round buttons on the right, trip sheet at the bottom. */

@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../store';
 import { currentStopSet, defaultSettings, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopKindSet, stopUpdated, type StopKindFilter } from '../../store/routeSlice';
 import { attemptLabel, distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type AttemptReason, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, isStopKind, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, isStopKind, locationWarning, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { useBusinessNames } from './useBusinessNames';
@@ -54,7 +54,8 @@ const RouteMap = lazy(() => import('./RouteMap'));
 /**
  * The route screen: the map fills the screen and everything else floats over it. A slim bar
  * on top (stops left, SID group, my location) and a sheet at the bottom with the current
- * stop and its buttons; pull the sheet up for the order, route notes and settings.
+ * stop and its buttons; pull the sheet up for the order, route notes and settings, or down
+ * to leave only the map.
  */
 export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?: number | null; onNavigateStarted?: () => void } = {}) {
   const dispatch = useAppDispatch();
@@ -64,7 +65,10 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   const me = location.status === 'on' ? location.position : null;
   const [focusMe, setFocusMe] = useState(0);
   const isLight = useResolvedTheme() === 'light';
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheet, setSheet] = useState<'hidden' | 'stop' | 'open'>('stop');
+  const sheetOpen = sheet === 'open';
+  // Map only: the sheet shrinks to one line so the whole route can be seen.
+  const mapOnly = sheet === 'hidden';
   // In-app turn-by-turn navigation to the current stop (full screen over the map).
   const [navigating, setNavigating] = useState(false);
   // "Delivered" by mistake (a bump, a wrong tap) can be taken back for a few seconds.
@@ -77,7 +81,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
     const timer = window.setTimeout(() => setUndo(null), 6000);
     return () => window.clearTimeout(timer);
   }, [undo]);
-  // Drag the sheet's handle up/down to open/close it (a tap toggles it too).
+  // Drag the sheet's handle up/down, one step per drag: map only, the stop, everything (a tap works too).
   const drag = useRef<{ y: number; moved: boolean } | null>(null);
   // Swipe the current stop left/right for the next/previous one.
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -288,9 +292,11 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   // From far away the straight line says little about the street the truck arrives on.
   const near = prev && entry && distanceMeters({ latitude: prev.lat, longitude: prev.lng }, { latitude: entry.lat, longitude: entry.lng }) <= SIDE_HINT_MAX_M;
   const arrivalSide =
-    current?.entry && entry && prev && near && !current.driveway?.isPrivate
+    current?.entry && current.geo.status !== 'review' && entry && prev && near && !current.driveway?.isPrivate
       ? sideOfArrival({ latitude: prev.lat, longitude: prev.lng }, { latitude: entry.lat, longitude: entry.lng }, { latitude: current.lat, longitude: current.lng })
       : null;
+  // The point may not be the house: say so instead of which side it's on.
+  const warning = current ? locationWarning(current) : null;
   const links = entry ? navigationLinks(entry.lat, entry.lng) : null;
   // The next stops (current first) in one Google Maps route, in this app's order.
   const ahead = index >= 0 ? pendingOnMap.slice(index) : [];
@@ -344,14 +350,14 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
     const d = drag.current;
     if (!d) return;
     const dy = e.clientY - d.y;
-    if (Math.abs(dy) < 30) return;
+    if (d.moved || Math.abs(dy) < 30) return;
     d.moved = true;
-    setSheetOpen(dy < 0);
+    setSheet((s) => (dy < 0 ? (s === 'hidden' ? 'stop' : 'open') : s === 'open' ? 'stop' : 'hidden'));
   };
   const onHandleUp = () => {
     const d = drag.current;
     drag.current = null;
-    if (d && !d.moved) setSheetOpen((o) => !o);
+    if (d && !d.moved) setSheet((s) => (s === 'stop' ? 'open' : 'stop'));
   };
   const onStopTouchStart = (e: TouchEvent) => {
     const t = e.touches[0];
@@ -398,7 +404,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   return (
     <section className="map-screen" style={{ '--sheet-h': `${inset.bottom}px` } as CSSProperties}>
       <Suspense fallback={<div className="route-map placeholder">Loading map…</div>}>
-        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} inset={sheetOpen ? { ...inset, bottom: 0 } : inset} />
+        <RouteMap model={model} onSelect={(n) => dispatch(currentStopSet(n))} me={me} focusMe={focusMe} roadPath={roadPath} inset={sheetOpen ? { ...inset, bottom: 0 } : inset} overview={mapOnly} />
       </Suspense>
 
       {/* Top bar: how much is left, which SID group, and the driver's position. */}
@@ -486,21 +492,32 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
           onPointerMove={onHandleMove}
           onPointerUp={onHandleUp}
           onPointerCancel={() => (drag.current = null)}
-          aria-expanded={sheetOpen}
-          aria-label={sheetOpen ? 'Show less' : 'Show more: order, notes and settings'}
+          aria-expanded={!mapOnly && sheetOpen}
+          aria-label={mapOnly ? 'Show the current stop' : sheetOpen ? 'Show less' : 'Show more: order, notes and settings'}
         >
           <span className="grip" aria-hidden />
+          {mapOnly && current && (
+            <span className="mini-stop">
+              <strong>#{current.stopNumber}</strong> {current.stop.addressRaw}
+              {current.stop.addressLine2 && <> · {current.stop.addressLine2}</>}
+            </span>
+          )}
           <span className="handle-label">
-            {doneCount}/{drafts.length} done{failedCount > 0 && <> ({failedCount} not delivered)</>} · {sheetOpen ? 'Less ▾' : 'More ▴'}
+            {doneCount}/{drafts.length} done{failedCount > 0 && <> ({failedCount} not delivered)</>} · {mapOnly ? 'Show stop ▴' : sheetOpen ? 'Less ▾' : 'More ▴'}
           </span>
         </button>
+        {!mapOnly && (
+          <button className="sheet-hide" onClick={() => setSheet('hidden')} aria-label="Hide this panel, show only the map">
+            Map ▾
+          </button>
+        )}
         {undo && (
           <div className="undo-toast" role="status">
             <span>{undo.label}</span>
             <button className="undo-btn" onClick={undoDelivered}>Undo</button>
           </div>
         )}
-        <div className="sheet-body">
+        <div className="sheet-body" hidden={mapOnly}>
           {current ? (
             <div className="current-stop" onTouchStart={onStopTouchStart} onTouchEnd={onStopTouchEnd}>
               {businessNames[current.stopNumber] && (
@@ -524,8 +541,12 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
                     {arrivalOf(current.stopNumber) !== undefined && <> · ≈ {formatClock(arrivalOf(current.stopNumber)!)}</>}
                   </span>
                 )}
-                {current.state === 'check' && <span className="tag amber">Check map match</span>}
               </div>
+              {warning && (
+                <div className="side-bar warning-bar" role="status">
+                  ⚠ {warning.title} · {warning.detail}
+                </div>
+              )}
               {arrived && <div className="side-bar arrived-bar">● You're here</div>}
               {current.stop.customerNotes && (
                 <div className="side-bar notes-bar">

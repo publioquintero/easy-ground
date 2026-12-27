@@ -2,11 +2,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadRoute } from './persist';
 import { defaultSettings } from './routeSlice';
 
-const load = (settings: object) => {
-  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ drafts: [], settings }) });
-  return loadRoute()!.settings;
+const loadAll = (saved: object) => {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ drafts: [], ...saved }) });
+  return loadRoute()!;
 };
+const load = (settings: object) => loadAll({ settings }).settings;
 afterEach(() => vi.unstubAllGlobals());
+
+describe('loadRoute estimated locations', () => {
+  const geo = { 7: { id: '7', status: 'ok', lat: 40, lng: -112, accuracy: 'interpolated', provider: 'google' } };
+  it('flags them once: a location confirmed later stays confirmed', () => {
+    const first = loadAll({ geo, settings: { defaultsVersion: 2 } });
+    expect(first.geo[7].status).toBe('review');
+    expect(loadAll({ geo, settings: first.settings }).geo[7].status).toBe('ok');
+  });
+});
 
 describe('loadRoute pickup window', () => {
   const old = { from: '14:00', to: '17:00' };
