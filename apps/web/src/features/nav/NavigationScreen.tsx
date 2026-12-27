@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { sideOfArrival, type AttemptReason } from '@easy-ground/core';
 import { useNavigateMutation, type NavigateResponse } from '../../store/api';
 import { formatClock } from '../time';
-import { drivePoint, houseNumberOf, navigationLinks, type StopMarker } from '../map/mapModel';
+import { drivePoint, houseNumberOf, locationWarning, navigationLinks, type StopMarker } from '../map/mapModel';
 import { setVoiceSuppressed, speak } from '../map/useDrivewayAlerts';
 import type { DriverPosition, LocationStatus } from '../map/useDriverLocation';
 import { ManeuverIcon } from './ManeuverIcon';
@@ -193,16 +193,20 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
   const distToDest = here ? meters(here, dest) : null;
   const arrived = distToDest !== null && (distToDest <= ARRIVED_M || (!!progress && progress.remainingM < 25 && progress.offRouteM < ARRIVED_M));
 
+  // The map point may not be the house (estimated by Google): the driver has to look for it.
+  const warning = useMemo(() => locationWarning(target), [target]);
+
   // The side of the street the house is on, from the direction the route arrives.
   const sideText = useMemo(() => {
-    if (!valid || target.driveway?.isPrivate || !target.entry) return null;
+    // An uncertain point doesn't tell the side of the street.
+    if (!valid || target.driveway?.isPrivate || !target.entry || warning) return null;
     const p = valid.path;
     // A point ~30 m before the end gives the direction of the last stretch.
     let i = p.length - 2;
     while (i > 0 && meters(p[i], dest) < 30) i--;
     if (i < 0) return null;
     return sideOfArrival({ latitude: p[i][0], longitude: p[i][1] }, { latitude: dest[0], longitude: dest[1] }, { latitude: target.lat, longitude: target.lng });
-  }, [valid, target, dest]);
+  }, [valid, target, dest, warning]);
 
   // Heading for the arrow: GPS while moving, else the road the driver is on.
   if (me?.heading != null && (me.speed ?? 0) > 1) lastHeading.current = me.heading;
@@ -261,8 +265,8 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
     const house = houseNumberOf(target.stop.addressRaw);
     setToast(null);
     if (!muted) chime('arrive');
-    if (!muted) window.setTimeout(() => speak(`You have arrived${businessName ? ` at ${businessName}` : house ? ` at ${house}` : ''}.${sideText ? ` House on the ${sideText}.` : ''}`), 420);
-  }, [arrived, target, sideText, muted, businessName]);
+    if (!muted) window.setTimeout(() => speak(`You have arrived${businessName ? ` at ${businessName}` : house ? ` at ${house}` : ''}.${sideText ? ` House on the ${sideText}.` : ''}${warning ? ` ${warning.title}. ${warning.detail}.` : ''}`), 420);
+  }, [arrived, target, sideText, muted, businessName, warning]);
 
   // On to the next stop after Delivered: say where.
   const firstStop = useRef(target.stopNumber);
@@ -408,6 +412,16 @@ export function NavigationScreen({ target, businessName, after, me, locationStat
             </div>
           )}
         </div>
+
+        {warning && (
+          <div className="nav-alert tone-warn" role="status">
+            <span className="nav-alert-icon" aria-hidden>!</span>
+            <div className="nav-alert-text">
+              <strong>{warning.title}</strong>
+              <span>{warning.detail}</span>
+            </div>
+          </div>
+        )}
 
         {stage && progress && (
           <div className={`nav-alert nav-near tone-${stage === 'arriving' ? 'arrive' : 'info'}`} role="status">

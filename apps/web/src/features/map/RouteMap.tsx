@@ -16,6 +16,8 @@ interface Props {
   roadPath?: [number, number][] | null;
   /** Pixels covered by overlays (top bar, bottom sheet): stops are framed in the space left. */
   inset?: { top: number; bottom: number };
+  /** Map-only view: frame every stop, and don't chase the current one. */
+  overview?: boolean;
 }
 
 const NO_INSET = { top: 0, bottom: 0 };
@@ -56,7 +58,7 @@ function pinIcon(marker: StopMarker, zoom: number): L.DivIcon {
 }
 
 /** Fit all stops once, then follow the current stop without fighting the driver's panning. */
-function Camera({ model, me, focusMe, inset }: { model: MapModel; me?: DriverPosition | null; focusMe?: number; inset: { top: number; bottom: number } }) {
+function Camera({ model, me, focusMe, inset, overview }: { model: MapModel; me?: DriverPosition | null; focusMe?: number; inset: { top: number; bottom: number }; overview: boolean }) {
   const map = useMap();
   const insetRef = useRef(inset);
   insetRef.current = inset;
@@ -71,9 +73,11 @@ function Camera({ model, me, focusMe, inset }: { model: MapModel; me?: DriverPos
   // margin so it stays clear of the sheet's edge and the neighbouring pins.
   const currentRef = useRef(model.current);
   currentRef.current = model.current;
+  const overviewRef = useRef(overview);
+  overviewRef.current = overview;
   const showCurrent = () => {
     const c = currentRef.current;
-    if (!c) return;
+    if (!c || overviewRef.current) return;
     map.panInside([c.lat, c.lng], {
       paddingTopLeft: [60, insetRef.current.top + 60],
       paddingBottomRight: [60, insetRef.current.bottom + 90],
@@ -114,6 +118,16 @@ function Camera({ model, me, focusMe, inset }: { model: MapModel; me?: DriverPos
     map.fitBounds(L.latLngBounds(points), padding());
   }, [map, me, meNearRoute, model.markers]);
 
+  // Map-only view: every stop in sight, once the hidden sheet's new size has been measured.
+  // After that the map is the driver's to pan and zoom.
+  useEffect(() => {
+    if (!overview || model.markers.length === 0) return;
+    const bounds = L.latLngBounds(model.markers.map((m): [number, number] => [m.lat, m.lng]));
+    const timer = window.setTimeout(() => map.fitBounds(bounds, padding()), 100);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, overview]);
+
   // Fly to the driver only when asked (focusMe changes), not on every GPS update.
   useEffect(() => {
     if (focusMe && me) map.flyTo([me.lat, me.lng], Math.max(map.getZoom(), 16), { duration: 0.6 });
@@ -134,11 +148,11 @@ function Camera({ model, me, focusMe, inset }: { model: MapModel; me?: DriverPos
   useEffect(() => {
     showCurrent();
     // Again when the overlays change size (the sheet is measured after the first render).
-  }, [map, current, inset.top, inset.bottom]);
+  }, [map, current, inset.top, inset.bottom, overview]);
   return null;
 }
 
-export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset = NO_INSET }: Props) {
+export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset = NO_INSET, overview = false }: Props) {
   // Draw completed first so pending/current pins sit on top.
   const ordered = useMemo(() => {
     const rank = { done: 0, attempted: 1, pending: 2, check: 3, current: 4 } as const;
@@ -201,7 +215,7 @@ export default function RouteMap({ model, onSelect, me, focusMe, roadPath, inset
           <Marker position={[me.lat, me.lng]} icon={meIcon} zIndexOffset={2000} interactive={false} />
         </>
       )}
-      <Camera model={model} me={me} focusMe={focusMe} inset={inset} />
+      <Camera model={model} me={me} focusMe={focusMe} inset={inset} overview={overview} />
       <ZoomWatch onZoom={setZoom} />
     </MapContainer>
   );

@@ -137,3 +137,13 @@ export function sameAddressStops(stop: StopDraft, all: StopDraft[]): StopDraft[]
   const key = streetKey(stop.addressRaw);
   return all.filter((d) => d.stopNumber !== stop.stopNumber && !d.completed && streetKey(d.addressRaw) === key);
 }
+
+/** What to tell the driver when the map point may not be the house; null when it's trusted. */
+export function locationWarning(m: Pick<StopMarker, 'geo' | 'stop'>): { title: string; detail: string } | null {
+  if (m.geo.status !== 'review') return null;
+  const house = houseNumberOf(m.stop.addressRaw);
+  const detail = house ? `Look for house ${house}` : 'Check the address';
+  if (m.geo.accuracy === 'interpolated') return { title: 'Estimated location', detail };
+  if (house && m.geo.formatted && houseNumberOf(m.geo.formatted) !== house) return { title: 'House not found on the map', detail };
+  return { title: 'Location not certain', detail };
+}

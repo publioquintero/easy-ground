@@ -54,7 +54,7 @@ export interface DriverSettings {
   routeStart: string;
   /** Screen colors: auto (light while the sun is up), dark, or light (high contrast for sun). */
   theme: 'auto' | 'dark' | 'light';
-  /** Version of the defaults these settings were saved with (see `loadRoute`). */
+  /** Version of the app's data this route was saved with, for one-time updates (see `loadRoute`). */
   defaultsVersion: number;
 }
 
@@ -67,7 +67,7 @@ export const defaultSettings: DriverSettings = {
   pickupWindow: { from: '15:30', to: '17:00' },
   routeStart: '08:30',
   theme: 'auto',
-  defaultsVersion: 2,
+  defaultsVersion: 3,
 };
 
 export interface OptimizedOrder {

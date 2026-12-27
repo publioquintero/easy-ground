@@ -1,4 +1,5 @@
 import { looksLikeBusiness } from '@easy-ground/core';
+import { settleGeo } from './geoTrust';
 import { defaultSettings, initialRouteState, type RouteState } from './routeSlice';
 
 /**
@@ -24,7 +25,14 @@ export function loadRoute(): RouteState | undefined {
     if (saved.settings?.defaultsVersion === undefined && w?.from === '14:00' && w.to === '17:00') {
       settings.pickupWindow = defaultSettings.pickupWindow;
     }
-    return { ...initialRouteState, ...saved, drafts, settings };
+    // Locations saved before estimated ones were flagged: flag them once, so the ones the
+    // driver confirms afterwards stay confirmed.
+    const geo =
+      (saved.settings?.defaultsVersion ?? 0) < 3
+        ? Object.fromEntries(Object.entries(saved.geo ?? {}).map(([n, g]) => [n, settleGeo(g)]))
+        : (saved.geo ?? {});
+    settings.defaultsVersion = defaultSettings.defaultsVersion;
+    return { ...initialRouteState, ...saved, drafts, geo, settings };
   } catch {
     return undefined;
   }

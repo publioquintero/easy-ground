@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
-import { buildMapModel, houseNumberOf, isStopKind, multiStopGoogleLink, navigationLinks, sameAddressStops } from './mapModel';
+import { buildMapModel, houseNumberOf, isStopKind, locationWarning, multiStopGoogleLink, navigationLinks, sameAddressStops } from './mapModel';
 
 const stop = (n: number, completed = false): StopDraft => ({
   stopNumber: n, stopType: 'delivery', shelfId: null, packageCount: 1, customerName: null,
@@ -10,6 +10,16 @@ const stop = (n: number, completed = false): StopDraft => ({
 const geo = (n: number, status: GeoResult['status'] = 'ok'): GeoResult => ({
   id: String(n), status, lat: status === 'not_found' ? null : 40 + n / 100, lng: status === 'not_found' ? null : -90,
   accuracy: 'interpolated', formatted: null, city: null, state: null, zip: null, street_side: null, provider: 'census', cached: false,
+});
+
+describe('locationWarning', () => {
+  const warn = (over: Partial<GeoResult>) => locationWarning({ stop: stop(12), geo: { ...geo(12, 'review'), ...over } });
+  it('says why the point is uncertain and which house to look for', () => {
+    expect(warn({})).toEqual({ title: 'Estimated location', detail: 'Look for house 12' });
+    expect(warn({ accuracy: 'approximate', formatted: 'Main St, Town' })?.title).toBe('House not found on the map');
+    expect(warn({ accuracy: 'rooftop', formatted: '12 Main St, Town' })?.title).toBe('Location not certain');
+    expect(warn({ status: 'ok' })).toBeNull();
+  });
 });
 
 describe('isStopKind', () => {

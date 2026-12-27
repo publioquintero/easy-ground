@@ -1,3 +1,4 @@
+import { settleGeo } from './geoTrust';
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 
 export interface HealthResponse {
@@ -110,6 +111,7 @@ export const api = createApi({
     health: build.query<HealthResponse, void>({ query: () => 'health' }),
     geocode: build.mutation<{ provider: string; results: GeoResult[] }, GeocodeRequest>({
       query: (body) => ({ url: 'geocode', method: 'POST', body }),
+      transformResponse: (r: { provider: string; results: GeoResult[] }) => ({ ...r, results: r.results.map(settleGeo) }),
     }),
     // A POST that only reads: a query so RTK caches it by its points.
     roadPath: build.query<RoadPathResponse, { points: { lat: number; lng: number }[] }>({
