@@ -17,7 +17,14 @@ export function loadRoute(): RouteState | undefined {
     // Routes saved before stops had a "business" flag get it guessed now.
     const drafts = saved.drafts.map((d) => (d.business === undefined ? { ...d, business: looksLikeBusiness(d) } : d));
     // Settings added later get their defaults.
-    return { ...initialRouteState, ...saved, drafts, settings: { ...defaultSettings, ...saved.settings } };
+    const settings = { ...defaultSettings, ...saved.settings };
+    // The default pickup window was 2–5 PM: move phones still on it to the current default,
+    // once, so a driver who picks 2–5 PM later keeps it.
+    const w = saved.settings?.pickupWindow;
+    if (saved.settings?.defaultsVersion === undefined && w?.from === '14:00' && w.to === '17:00') {
+      settings.pickupWindow = defaultSettings.pickupWindow;
+    }
+    return { ...initialRouteState, ...saved, drafts, settings };
   } catch {
     return undefined;
   }

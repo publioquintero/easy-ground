@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
-import { buildMapModel, houseNumberOf, multiStopGoogleLink, navigationLinks, sameAddressStops } from './mapModel';
+import { buildMapModel, houseNumberOf, isStopKind, multiStopGoogleLink, navigationLinks, sameAddressStops } from './mapModel';
 
 const stop = (n: number, completed = false): StopDraft => ({
   stopNumber: n, stopType: 'delivery', shelfId: null, packageCount: 1, customerName: null,
@@ -10,6 +10,17 @@ const stop = (n: number, completed = false): StopDraft => ({
 const geo = (n: number, status: GeoResult['status'] = 'ok'): GeoResult => ({
   id: String(n), status, lat: status === 'not_found' ? null : 40 + n / 100, lng: status === 'not_found' ? null : -90,
   accuracy: 'interpolated', formatted: null, city: null, state: null, zip: null, street_side: null, provider: 'census', cached: false,
+});
+
+describe('isStopKind', () => {
+  it('puts every stop in exactly one kind', () => {
+    const kinds = (s: StopDraft) => (['business', 'residential', 'pickup'] as const).filter((k) => isStopKind(s, k));
+    expect(kinds(stop(1))).toEqual(['residential']);
+    expect(kinds({ ...stop(1), business: false })).toEqual(['residential']);
+    expect(kinds({ ...stop(1), business: true })).toEqual(['business']);
+    expect(kinds({ ...stop(1), stopType: 'pickup', business: true })).toEqual(['pickup']);
+    expect(kinds({ ...stop(1), stopType: 'pickup' })).toEqual(['pickup']);
+  });
 });
 
 describe('buildMapModel', () => {

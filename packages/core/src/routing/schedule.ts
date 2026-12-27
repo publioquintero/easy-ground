@@ -2,7 +2,7 @@ import type { LatLng, StopDraft, TimeWindow } from '../model';
 
 /**
  * Times along the route: business deliveries must be done before closing (4 PM), and each
- * pickup has a window (usually 2–5 PM, but it varies) when it can be made.
+ * pickup has a window (usually 3:30–5 PM, but it varies) when it can be made.
  */
 
 export interface TimedStop {

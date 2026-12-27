@@ -2,10 +2,10 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { skipToken } from '@reduxjs/toolkit/query';
 import { useLazyRoadMatrixQuery, useRoadPathQuery } from '../../store/api';
 import { useAppDispatch, useAppSelector } from '../../store';
-import { currentStopSet, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopKindSet, stopUpdated, type StopKindFilter } from '../../store/routeSlice';
+import { currentStopSet, defaultSettings, groupOrderSet, orderModeSet, priorityFirstSet, routeOptimized, settingsChanged, stopKindSet, stopUpdated, type StopKindFilter } from '../../store/routeSlice';
 import { attemptLabel, distanceMeters, isPriorityStop, pickupWindowOf, roadDistance, shelfGroup, sideOfArrival, sortShelfGroups, planningStart, simulateRoute, timeLimits, timeToday, type AttemptReason, type RightSideMode, type TimeRules } from '@easy-ground/core';
 import { formatClock, formatHhmm, formatWindow } from '../time';
-import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
+import { buildMapModel, drivePoint, GOOGLE_MAPS_MAX_STOPS, houseNumberOf, isStopKind, sameAddressStops, multiStopGoogleLink, navigationLinks } from './mapModel';
 import { DriverSettingsPanel } from './DriverSettingsPanel';
 import { useDrivewayAlerts } from './useDrivewayAlerts';
 import { useBusinessNames } from './useBusinessNames';
@@ -39,10 +39,9 @@ const SIDE_HINT_MAX_M = 400;
 /** The kinds of stop the map can show on their own, as listed in the top bar's filter. */
 const KINDS: { kind: StopKindFilter; label: string; note: string }[] = [
   { kind: 'business', label: 'Businesses', note: 'businesses' },
+  { kind: 'residential', label: 'Residential', note: 'homes' },
   { kind: 'pickup', label: 'Pickups', note: 'pickups' },
 ];
-const isKind = (d: Parameters<typeof isPriorityStop>[0], kind: StopKindFilter) =>
-  kind === 'pickup' ? d.stopType === 'pickup' : isPriorityStop(d);
 /** A stop in one of the chosen SID groups; businesses never count, they have their own filter. */
 const inSidGroup = (d: Parameters<typeof isPriorityStop>[0] & { shelfId?: string | null }, groups: string[]) =>
   !isPriorityStop(d) && groups.includes(shelfGroup(d.shelfId) ?? '');
@@ -117,7 +116,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   // A SID group leaves businesses out: they have their own filter and are done separately.
   const modelFor = (groups: string[], kind: StopKindFilter | null) =>
     buildMapModel(
-      drafts.filter((d) => (groups.length === 0 || inSidGroup(d, groups)) && (!kind || isKind(d, kind))),
+      drafts.filter((d) => (groups.length === 0 || inSidGroup(d, groups)) && (!kind || isStopKind(d, kind))),
       geo,
       currentStopNumber,
       order,
@@ -180,7 +179,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
     ...groupOrder,
   ]);
   const groupCount = (g: string) => allPending.filter((d) => inSidGroup(d, [g])).length;
-  const kindCount = (kind: StopKindFilter) => allPending.filter((d) => isKind(d, kind)).length;
+  const kindCount = (kind: StopKindFilter) => allPending.filter((d) => isStopKind(d, kind)).length;
   const kindsOnMap = KINDS.filter((k) => kindCount(k.kind) > 0 || stopKind === k.kind);
 
   if (model.markers.length === 0 && groupOrder.length === 0 && !stopKind) return null;
@@ -197,7 +196,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   // route reaches each one, from now, with road drive times plus time spent at each stop.
   const rules: TimeRules = {
     businessCloseAt: settings.businessCloseAt ?? '16:00',
-    pickupWindow: settings.pickupWindow ?? { from: '14:00', to: '17:00' },
+    pickupWindow: settings.pickupWindow ?? defaultSettings.pickupWindow,
   };
   // Plan from now during the work day; outside it, from the day's start (today or tomorrow),
   // so a route checked at night still puts pickups in their afternoon window.
@@ -242,9 +241,17 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
   };
   optimizeRef.current = () => void optimize();
   const optimizing = matrix.isFetching;
-  const togglePriority = (on: boolean) => {
-    dispatch(priorityFirstSet(on));
-    if (optimized) optimize(on); // apply right away to the current optimized order
+  // Two ways to optimize: businesses first, or just the shortest route. Only a mix of
+  // businesses and other stops makes them different.
+  const canPrioritize = priorityOnMap > 0 && priorityOnMap < pendingOnMap.length;
+  const chooseOptimized = (withPriority: boolean) => {
+    // The order at hand is already this mode's: just show it.
+    if (optimized && withPriority === priorityFirst) {
+      dispatch(orderModeSet('optimized'));
+      return;
+    }
+    dispatch(priorityFirstSet(withPriority));
+    optimize(withPriority);
   };
   // SID groups with stops left ("1", "2", "FL"…): the driver can pick which to do first.
   const groupLabel = (g: string) => (g === 'FL' ? 'FL' : `${g}…`);
@@ -628,24 +635,46 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
                     <button className={orderMode === 'groundcloud' ? 'on' : ''} onClick={() => dispatch(orderModeSet('groundcloud'))}>
                       GC #
                     </button>
-                    <button
-                      className={orderMode === 'optimized' ? 'on' : ''}
-                      disabled={optimizing}
-                      onClick={() => (optimized ? dispatch(orderModeSet('optimized')) : optimize())}
-                    >
-                      {optimizing ? 'Optimizing…' : 'Optimized'}
-                    </button>
+                    {canPrioritize ? (
+                      <>
+                        <button
+                          className={orderMode === 'optimized' && priorityFirst ? 'on' : ''}
+                          disabled={optimizing}
+                          onClick={() => chooseOptimized(true)}
+                        >
+                          {optimizing && priorityFirst ? 'Optimizing…' : 'Businesses first'}
+                        </button>
+                        <button
+                          className={orderMode === 'optimized' && !priorityFirst ? 'on' : ''}
+                          disabled={optimizing}
+                          onClick={() => chooseOptimized(false)}
+                        >
+                          {optimizing && !priorityFirst ? 'Optimizing…' : 'Shortest'}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className={orderMode === 'optimized' ? 'on' : ''}
+                        disabled={optimizing}
+                        onClick={() => chooseOptimized(priorityFirst)}
+                      >
+                        {optimizing ? 'Optimizing…' : 'Optimized'}
+                      </button>
+                    )}
                   </div>
                   {optimized && (
                     <button className="button ghost small-btn" disabled={optimizing} onClick={() => optimize()} title="Re-optimize the stops left">
                       ↻ {me ? 'From here' : 'Again'}
                     </button>
                   )}
-                  {priorityOnMap > 0 && (
-                    <label className="check priority-check">
-                      <input type="checkbox" checked={priorityFirst} onChange={(e) => togglePriority(e.target.checked)} />
-                      Businesses first ({priorityOnMap}) — they close at {formatHhmm(rules.businessCloseAt)}
-                    </label>
+                  {canPrioritize && (
+                    <p className="muted small order-hint">
+                      {priorityFirst
+                        ? `${priorityOnMap} business${priorityOnMap === 1 ? '' : 'es'} first — they close at ${formatHhmm(rules.businessCloseAt)}.`
+                        : optimized && orderMode === 'groundcloud' && optimized.distanceM >= optimized.baselineM
+                          ? "GroundCloud's order is already as short, so it stays."
+                          : `No business priority, just the shortest route${pickupsOnMap.length > 0 ? ' (pickups keep their window)' : ''}.`}
+                    </p>
                   )}
                 </div>
               )}
@@ -718,7 +747,7 @@ export function MapCard({ navigateTo = null, onNavigateStarted }: { navigateTo?:
                 <span className="amber-text">
                   {' '}{timeCheck.late.length} stop{timeCheck.late.length === 1 ? '' : 's'} outside their time:{' '}
                   {timeCheck.late.slice(0, 5).map(lateLabel).join(', ')}{timeCheck.late.length > 5 ? '…' : ''}.
-                  {orderMode !== 'optimized' ? ' Try the optimized order.' : !priorityFirst && priorityOnMap > 0 ? ' Turn on "Businesses first".' : ''}
+                  {orderMode !== 'optimized' ? ' Try the optimized order.' : !priorityFirst && priorityOnMap > 0 ? ' Try "Businesses first".' : ''}
                 </span>
               ) : (
                 <span>
