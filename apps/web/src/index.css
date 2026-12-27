@@ -141,7 +141,7 @@ a.button { text-decoration: none; }
 .load-facts .pickup-fact strong { color: var(--blue); }
 .pin-priority { border-radius: 7px; }
 .tag.business { background: rgba(176, 132, 255, 0.16); color: #c4a5ff; }
-.priority-check { flex-basis: 100%; min-height: 32px; margin: 0; font-size: 0.85rem; }
+.order-hint { flex-basis: 100%; margin: 0; }
 
 .label-result { margin-top: 12px; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
 .label-result p { margin: 2px 0; overflow-wrap: anywhere; }

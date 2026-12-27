@@ -1,5 +1,12 @@
-import { DEFAULT_DRIVEWAY_THRESHOLD_M, detectPrivateDriveway, type StopDraft } from '@easy-ground/core';
+import { DEFAULT_DRIVEWAY_THRESHOLD_M, detectPrivateDriveway, isPriorityStop, type StopDraft } from '@easy-ground/core';
 import type { GeoResult } from '../../store/api';
+import type { StopKindFilter } from '../../store/routeSlice';
+
+/** Every stop is exactly one kind: a pickup, a business delivery, or a home delivery. */
+export function isStopKind(stop: Pick<StopDraft, 'stopType' | 'business'>, kind: StopKindFilter): boolean {
+  if (stop.stopType === 'pickup') return kind === 'pickup';
+  return kind === (isPriorityStop(stop) ? 'business' : 'residential');
+}
 
 export type MarkerState = 'current' | 'pending' | 'check' | 'done' | 'attempted';
 

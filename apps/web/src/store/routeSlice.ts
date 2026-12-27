@@ -27,7 +27,7 @@ export interface RouteState {
   priorityFirst: boolean;
   /** SID groups ("1", "2", "FL") to do first, in this order, when optimizing; the rest follow. */
   groupOrder: string[];
-  /** Only this kind of stop on the map (instead of a SID group): business deliveries or pickups. */
+  /** Only this kind of stop on the map (instead of a SID group): business deliveries, homes or pickups. */
   stopKind: StopKindFilter | null;
   /** Bumped to ask the map to re-optimize (e.g. after adding leftover packages). */
   optimizeRequest: number;
@@ -35,7 +35,7 @@ export interface RouteState {
   settings: DriverSettings;
 }
 
-export type StopKindFilter = 'business' | 'pickup';
+export type StopKindFilter = 'business' | 'residential' | 'pickup';
 
 export interface DriverSettings {
   /** How much the optimizer cares about the house being on the right (loading door side). */
@@ -54,6 +54,8 @@ export interface DriverSettings {
   routeStart: string;
   /** Screen colors: auto (light while the sun is up), dark, or light (high contrast for sun). */
   theme: 'auto' | 'dark' | 'light';
+  /** Version of the defaults these settings were saved with (see `loadRoute`). */
+  defaultsVersion: number;
 }
 
 export const defaultSettings: DriverSettings = {
@@ -62,9 +64,10 @@ export const defaultSettings: DriverSettings = {
   voiceAlerts: true,
   businessCloseAt: '16:00',
   stopMinutes: 2,
-  pickupWindow: { from: '14:00', to: '17:00' },
+  pickupWindow: { from: '15:30', to: '17:00' },
   routeStart: '08:30',
   theme: 'auto',
+  defaultsVersion: 2,
 };
 
 export interface OptimizedOrder {
@@ -220,7 +223,7 @@ const routeSlice = createSlice({
       state.priorityFirst = action.payload;
     },
 
-    // The map shows one thing at a time: a SID group (or all stops) or only businesses.
+    // The map shows one thing at a time: a SID group (or all stops) or one kind of stop.
     groupOrderSet(state, action: PayloadAction<string[]>) {
       state.groupOrder = action.payload;
       state.stopKind = null;
