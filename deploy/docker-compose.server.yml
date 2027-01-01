@@ -1,0 +1,30 @@
+# Servidor casero: PostgreSQL, Redis y MinIO compartidos; entrada por el Caddy común.
+# .env en la raíz: COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.server.yml,
+# COMPOSE_PROFILES=app, DB_PASSWORD, REDIS_PASSWORD, S3_SECRET_KEY
+services:
+  postgres:
+    profiles: ["standalone"]
+  redis:
+    profiles: ["standalone"]
+  storage:
+    profiles: ["standalone"]
+  api:
+    environment:
+      DATABASE_URL: postgresql://easyground:${DB_PASSWORD:?}@postgres:5432/easyground
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/3
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: easyground
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    depends_on: !reset {}
+    networks: [default, shared]
+  web:
+    ports: !reset []
+    networks:
+      default:
+      web_easy:
+        aliases: [eg-web]
+networks:
+  shared:
+    external: true
+  web_easy:
+    external: true
